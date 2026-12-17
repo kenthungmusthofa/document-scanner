@@ -1,0 +1,859 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#08161f" />
+  <title>PindaiKaca — Pemindai Dokumen &amp; PDF Cerdas · Haikal Fadhili</title>
+  <meta
+    name="description"
+    content="Pemindai dokumen cerdas 100% lokal di browser dalam ekosistem Liquid Glass Haikal Fadhili. Deteksi tepi otomatis, koreksi perspektif 4 titik, filter tajam Magic Color &amp; B&amp;W, tanda tangan, serta ekspor PDF multi-halaman."
+  />
+
+  <!-- Inisialisasi tema, atmosfer, dan karakter kaca persis seperti Portofolio agar bebas kedip -->
+  <script>
+    (function () {
+      const root = document.documentElement;
+      let saved = {};
+      try {
+        saved = JSON.parse(localStorage.getItem("hf-tampilan") || "{}") || {};
+      } catch (_) {}
+      const sysDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+      const tema = saved.tema === "terang" || saved.tema === "gelap" ? saved.tema : (sysDark ? "gelap" : "terang");
+      const latar = ["lautan", "hutan", "senja", "malam"].includes(saved.latar) ? saved.latar : "lautan";
+      const ua = navigator.userAgent || "";
+      const isChromium = (Boolean(window.chrome) || /Chrome\/|Chromium\/|CriOS\/|Edg\//.test(ua)) && !/Firefox\/|FxiOS\//.test(ua);
+      const canRefract = typeof CSS !== "undefined" && CSS.supports && CSS.supports("backdrop-filter", "url(#refraksi)") && isChromium;
+      const lowPower = (typeof navigator.hardwareConcurrency === "number" && navigator.hardwareConcurrency <= 4) ||
+                       (typeof navigator.deviceMemory === "number" && navigator.deviceMemory <= 4);
+      if (lowPower) root.dataset.ringan = "ya";
+      const pilihanKaca = ["otomatis", "clear", "frosted", "blur"].includes(saved.kaca) ? saved.kaca : "otomatis";
+      const kacaAktif = pilihanKaca === "otomatis" ? (lowPower ? "blur" : (canRefract ? "clear" : "blur")) : pilihanKaca;
+      root.dataset.tema = tema;
+      root.dataset.latar = latar;
+      root.dataset.kaca = kacaAktif;
+      root.dataset.refraksi = canRefract && !(lowPower && pilihanKaca === "otomatis") ? "ya" : "tidak";
+      if (saved.gerak === "jeda") root.dataset.gerak = "jeda";
+    })();
+  </script>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+    rel="stylesheet"
+  />
+
+  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <a class="skip" href="#utama">Langsung ke ruang pemindai dokumen</a>
+
+  <!-- Filter SVG Refraksi Optik Liquid Glass & Simbol Ikon (Selaras 100% dengan Portofolio) -->
+  <svg class="svg-defs" aria-hidden="true" focusable="false" width="0" height="0">
+    <defs>
+      <filter id="refraksi" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+        <feTurbulence type="fractalNoise" baseFrequency="0.011 0.016" numOctaves="2" seed="11" result="riak" />
+        <feGaussianBlur in="riak" stdDeviation="3" result="riak-halus" />
+        <feFlood flood-color="#808080" x="9%" y="14%" width="82%" height="72%" result="tengah" />
+        <feGaussianBlur in="tengah" stdDeviation="9" x="0" y="0" width="100%" height="100%" result="tengah-lembut" />
+        <feComposite in="tengah-lembut" in2="riak-halus" operator="over" result="peta" />
+        <feDisplacementMap in="SourceGraphic" in2="peta" scale="46" xChannelSelector="R" yChannelSelector="G" />
+      </filter>
+
+      <symbol id="gelombang" viewBox="0 0 360 220">
+        <g fill="none" stroke="currentColor" stroke-width="1.2">
+          <path d="M-20 180 C 60 120, 130 210, 210 130 S 310 40, 390 85" />
+          <path d="M-20 192 C 66 132, 136 218, 216 140 S 314 52, 390 98" opacity=".82" />
+          <path d="M-20 204 C 72 144, 142 226, 222 150 S 318 64, 390 111" opacity=".64" />
+          <path d="M-20 216 C 78 156, 148 234, 228 160 S 322 76, 390 124" opacity=".46" />
+          <path d="M-20 168 C 54 108, 124 202, 204 120 S 306 28, 390 72" opacity=".7" />
+          <path d="M-20 156 C 48 96, 118 194, 198 110 S 302 16, 390 59" opacity=".48" />
+        </g>
+      </symbol>
+
+      <symbol id="i-sun" viewBox="0 0 24 24">
+        <g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+          <circle cx="12" cy="12" r="4.2" />
+          <path d="M12 2.5v2.2M12 19.3v2.2M4.7 4.7l1.6 1.6M17.7 17.7l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.7 19.3l1.6-1.6M17.7 6.3l1.6-1.6" />
+        </g>
+      </symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24">
+        <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M20.2 14.6A8.4 8.4 0 0 1 9.4 3.8a8.5 8.5 0 1 0 10.8 10.8Z" />
+      </symbol>
+      <symbol id="i-sparkles" viewBox="0 0 24 24">
+        <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="m12 3 1.9 4.9L18.8 9.8l-4.9 1.9L12 16.6l-1.9-4.9-4.9-1.9 4.9-1.9L12 3Zm6.5 12 .9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9.9-2.1ZM5.5 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7.7-1.8Z" />
+      </symbol>
+      <symbol id="i-upload" viewBox="0 0 24 24">
+        <g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 15.5V4.5m0 0-4.2 4.2M12 4.5l4.2 4.2" />
+          <path d="M4.5 15.5v2.3A2.2 2.2 0 0 0 6.7 20h10.6a2.2 2.2 0 0 0 2.2-2.2v-2.3" />
+        </g>
+      </symbol>
+      <symbol id="i-camera" viewBox="0 0 24 24">
+        <g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3.5 8.5A2.5 2.5 0 0 1 6 6h2.2l1.4-2h4.8l1.4 2H18a2.5 2.5 0 0 1 2.5 2.5v9A2.5 2.5 0 0 1 18 20H6a2.5 2.5 0 0 1-2.5-2.5v-9Z" />
+          <circle cx="12" cy="12.8" r="3.6" />
+        </g>
+      </symbol>
+      <symbol id="i-download" viewBox="0 0 24 24">
+        <g fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 4.5v11m0 0-4.2-4.2M12 15.5l4.2-4.2" />
+          <path d="M4.5 16.5v1.3A2.2 2.2 0 0 0 6.7 20h10.6a2.2 2.2 0 0 0 2.2-2.2v-1.3" />
+        </g>
+      </symbol>
+      <symbol id="i-arrow-left" viewBox="0 0 24 24">
+        <path fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" d="M19 12H5m6-6-6 6 6 6" />
+      </symbol>
+      <symbol id="i-close" viewBox="0 0 24 24">
+        <path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" d="M6 6l12 12M18 6 6 18" />
+      </symbol>
+      <symbol id="i-scan" viewBox="0 0 24 24">
+        <g fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2" />
+          <line x1="3.5" y1="12" x2="20.5" y2="12" />
+        </g>
+      </symbol>
+      <symbol id="i-crop" viewBox="0 0 24 24">
+        <g fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M6.5 2.8v14.7h14.7" />
+          <path d="M2.8 6.5h14.7v14.7" />
+        </g>
+      </symbol>
+      <symbol id="i-rotate" viewBox="0 0 24 24">
+        <path fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 1 1-3-6.7L21 8m0-5v5h-5" />
+      </symbol>
+      <symbol id="i-rotate-ccw" viewBox="0 0 24 24">
+        <path fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5" />
+      </symbol>
+      <symbol id="i-wand" viewBox="0 0 24 24">
+        <g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m4 20 11-11m2.5-2.5 1.5-1.5a1.6 1.6 0 0 0-2.3-2.3L15.2 4.2a1.6 1.6 0 0 0 2.3 2.3ZM13 5l6 6" />
+          <path d="M7 4v3M5.5 5.5h3M19 14v3M17.5 15.5h3" />
+        </g>
+      </symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24">
+        <g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 7h16M9.5 7V4.8c0-.7.5-1.3 1.2-1.3h2.6c.7 0 1.2.6 1.2 1.3V7M6.5 7l.8 11.7a2 2 0 0 0 2 1.8h5.4a2 2 0 0 0 2-1.8L17.5 7" />
+        </g>
+      </symbol>
+      <symbol id="i-pen" viewBox="0 0 24 24">
+        <g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 19.5h8.5" />
+          <path d="M16.2 4.2a2.1 2.1 0 0 1 3 3L7.5 18.9l-4 1 1-4L16.2 4.2Z" />
+        </g>
+      </symbol>
+      <symbol id="i-file-pdf" viewBox="0 0 24 24">
+        <g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M6.5 3.5h8l4.5 4.5v12.5a2 2 0 0 1-2 2H6.5a2 2 0 0 1-2-2V5.5a2 2 0 0 1 2-2Z" />
+          <path d="M14.5 3.5V8H19" />
+          <path d="M8 14.5h8M8 17.5h5.5" />
+        </g>
+      </symbol>
+      <symbol id="i-print" viewBox="0 0 24 24">
+        <g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M7 8V4h10v4" />
+          <path d="M6 17H4.5A1.5 1.5 0 0 1 3 15.5v-5A2.5 2.5 0 0 1 5.5 8h13A2.5 2.5 0 0 1 21 10.5v5a1.5 1.5 0 0 1-1.5 1.5H18" />
+          <rect x="7" y="14" width="10" height="6" rx="1.2" />
+        </g>
+      </symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24">
+        <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 5v14M5 12h14" />
+      </symbol>
+      <symbol id="i-chevron-left" viewBox="0 0 24 24">
+        <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m15 18-6-6 6-6" />
+      </symbol>
+      <symbol id="i-chevron-right" viewBox="0 0 24 24">
+        <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m9 18 6-6-6-6" />
+      </symbol>
+      <symbol id="i-check" viewBox="0 0 24 24">
+        <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m5 12.5 4.5 4.5L19 7.5" />
+      </symbol>
+      <symbol id="i-switch-cam" viewBox="0 0 24 24">
+        <g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 11A8.1 8.1 0 0 0 4.5 9M4 5v4h4" />
+          <path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4" />
+        </g>
+      </symbol>
+    </defs>
+  </svg>
+
+  <!-- Latar Atmosfer Hidup: Mesh Gradien + 6 Blob Cahaya + 7 Bentuk Refraksi Geometris (Identik dengan Portofolio) -->
+  <div class="atmosfer" aria-hidden="true">
+    <span class="blob b1"></span>
+    <span class="blob b2"></span>
+    <span class="blob b3"></span>
+    <span class="blob b4"></span>
+    <span class="blob b5"></span>
+    <span class="blob b6"></span>
+
+    <div class="parallax-layer" data-depth="0.045">
+      <span class="bentuk s1"></span>
+      <span class="bentuk s2"></span>
+      <span class="bentuk s4"></span>
+    </div>
+    <div class="parallax-layer" data-depth="-0.032">
+      <span class="bentuk s3"></span>
+      <span class="bentuk s5"></span>
+      <span class="bentuk s6"></span>
+      <span class="bentuk s7"></span>
+    </div>
+  </div>
+
+  <div class="wrap">
+    <!-- ================= FLOATING CAPSULE NAVBAR ================= -->
+    <div class="top-shell">
+      <header class="top glass">
+        <a class="brand" href="https://kenthungmusthofa.github.io/portofolio/#karya" aria-label="PindaiKaca — Bagian dari Portofolio Haikal Fadhili">
+          <img src="./assets/favicon.svg" width="36" height="36" alt="" />
+          <span class="brand-text">PindaiKaca<span class="brand-dot">.</span></span>
+        </a>
+
+        <div class="top-center-pills">
+          <span class="top-meta-chip">4-Titik Perspektif</span>
+          <span class="top-meta-chip">Multi-Halaman PDF</span>
+        </div>
+
+        <div class="top-actions">
+          <a class="cmd-pill" href="https://kenthungmusthofa.github.io/portofolio/#karya" title="Kembali ke Portofolio Haikal Fadhili">
+            <svg class="ikon" aria-hidden="true"><use href="#i-arrow-left" /></svg>
+            <span>Portofolio</span>
+          </a>
+
+          <button
+            type="button"
+            class="icon-btn studio-btn"
+            id="studioToggleBtn"
+            aria-label="Kustomisasi Gaya Kaca &amp; Atmosfer"
+            aria-expanded="false"
+            aria-controls="studioPopover"
+            title="Kustomisasi Liquid Glass &amp; Atmosfer"
+          >
+            <svg class="ikon" aria-hidden="true"><use href="#i-sparkles" /></svg>
+          </button>
+
+          <button
+            type="button"
+            class="icon-btn theme"
+            id="themeQuickBtn"
+            aria-label="Ganti tema terang atau gelap"
+            title="Ganti tema terang / gelap"
+          >
+            <svg class="ikon ikon-sun" aria-hidden="true"><use href="#i-sun" /></svg>
+            <svg class="ikon ikon-moon" aria-hidden="true"><use href="#i-moon" /></svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Popover Studio Liquid Glass Live (Sinkron dengan Portofolio melalui localStorage "hf-tampilan") -->
+      <section
+        class="studio-popover glass"
+        id="studioPopover"
+        aria-label="Studio Tampilan Liquid Glass"
+        hidden
+      >
+        <div class="studio-head">
+          <div>
+            <strong>Studio Liquid Glass</strong>
+            <small id="info-kaca">Aktif: mendeteksi kemampuan kaca...</small>
+          </div>
+          <button type="button" class="icon-btn studio-close" id="studioCloseBtn" aria-label="Tutup panel tampilan">
+            <svg class="ikon" aria-hidden="true"><use href="#i-close" /></svg>
+          </button>
+        </div>
+
+        <div class="studio-group">
+          <span class="studio-label">Mode cahaya</span>
+          <div class="segmen studio-segmen" style="--jumlah: 3" role="radiogroup" aria-label="Mode cahaya">
+            <span class="segmen-indikator" aria-hidden="true"></span>
+            <label class="segmen-item">
+              <input type="radio" name="hf-tema" value="otomatis" />
+              <span>Otomatis</span>
+            </label>
+            <label class="segmen-item">
+              <input type="radio" name="hf-tema" value="terang" />
+              <span>Terang</span>
+            </label>
+            <label class="segmen-item">
+              <input type="radio" name="hf-tema" value="gelap" />
+              <span>Gelap</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="studio-group">
+          <span class="studio-label">Karakter kaca</span>
+          <div class="studio-tiles" role="radiogroup" aria-label="Karakter kaca">
+            <label class="tile-mini">
+              <input type="radio" name="hf-kaca" value="otomatis" checked />
+              <span class="tile-box">
+                <strong>Otomatis</strong>
+                <small>Clear bila didukung</small>
+              </span>
+            </label>
+            <label class="tile-mini">
+              <input type="radio" name="hf-kaca" value="clear" />
+              <span class="tile-box">
+                <strong>Clear</strong>
+                <small>Refraksi tepi optik</small>
+              </span>
+            </label>
+            <label class="tile-mini">
+              <input type="radio" name="hf-kaca" value="frosted" />
+              <span class="tile-box">
+                <strong>Frosted</strong>
+                <small>Buram berbutir halus</small>
+              </span>
+            </label>
+            <label class="tile-mini">
+              <input type="radio" name="hf-kaca" value="blur" />
+              <span class="tile-box">
+                <strong>Blur</strong>
+                <small>Lembut bernuansa hangat</small>
+              </span>
+            </label>
+          </div>
+        </div>
+
+        <div class="studio-group">
+          <span class="studio-label">Atmosfer latar</span>
+          <div class="atmo-pills" role="radiogroup" aria-label="Atmosfer latar">
+            <label class="atmo-choice">
+              <input type="radio" name="hf-latar" value="lautan" checked />
+              <span><i class="swatch sw-lautan"></i>Lautan</span>
+            </label>
+            <label class="atmo-choice">
+              <input type="radio" name="hf-latar" value="hutan" />
+              <span><i class="swatch sw-hutan"></i>Hutan</span>
+            </label>
+            <label class="atmo-choice">
+              <input type="radio" name="hf-latar" value="senja" />
+              <span><i class="swatch sw-senja"></i>Senja</span>
+            </label>
+            <label class="atmo-choice">
+              <input type="radio" name="hf-latar" value="malam" />
+              <span><i class="swatch sw-malam"></i>Malam</span>
+            </label>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <main id="utama" class="main-content" tabindex="-1">
+      <!-- ================= HEADER STUDIO PEMINDAI DOKUMEN ================= -->
+      <section class="intro-panel glass">
+        <svg class="intro-waves" aria-hidden="true"><use href="#gelombang" /></svg>
+
+        <div class="intro-top">
+          <div class="intro-copy">
+            <div class="glass-chip">
+              <span class="status-pulse" aria-hidden="true"></span>
+              <span>100% Diproses Lokal di Browser &middot; Deteksi Tepi &amp; Ekspor PDF Tanpa Server</span>
+            </div>
+            <p class="editorial-kicker">UTILITAS PRODUKTIVITAS &middot; EKOSISTEM LIQUID GLASS</p>
+            <h1 class="page-title">Pemindai <span class="title-accent">Dokumen Cerdas.</span></h1>
+            <p class="page-lead">
+              Ubah foto kertas, struk, catatan, atau KTP yang miring menjadi <strong>dokumen rata setajam hasil scanner meja</strong>. Sesuaikan 4 sudut perspektif dilengkapi kaca pembesar presisi, bersihkan bayangan kertas, bubuhkan tanda tangan, lalu unduh sebagai PDF multi-halaman.
+            </p>
+          </div>
+
+          <div class="intro-quick-actions">
+            <input
+              type="file"
+              id="fileUploadInput"
+              accept="image/*"
+              multiple
+              hidden
+            />
+            <button type="button" class="btn primary" id="openCameraBtn">
+              <svg class="ikon" aria-hidden="true"><use href="#i-camera" /></svg>
+              <span>Pindai Kamera</span>
+            </button>
+            <button type="button" class="btn" id="uploadFilesBtn">
+              <svg class="ikon" aria-hidden="true"><use href="#i-upload" /></svg>
+              <span>Unggah Foto</span>
+            </button>
+            <button type="button" class="btn" id="loadSampleBtn" title="Muat contoh foto dokumen miring berbayang untuk mencoba fitur koreksi perspektif">
+              <svg class="ikon" aria-hidden="true"><use href="#i-wand" /></svg>
+              <span>Coba Contoh Dokumen</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= WORKSPACE UTAMA: PANGGUNG PEMINDAI + INSPEKTOR ================= -->
+      <section class="scanner-grid" aria-label="Ruang kerja pemindai dokumen">
+        <!-- KOLOM KIRI: PANGGUNG VISUAL (DROPZONE / 4-POINT CROP / HASIL SCAN) + BAKI HALAMAN -->
+        <div class="stage-panel glass" id="stagePanel">
+          <div class="stage-toolbar">
+            <div class="stage-toolbar-left">
+              <div
+                class="segmen stage-mode-seg"
+                id="stageModeSeg"
+                style="--jumlah: 2; --indeks: 0"
+                role="tablist"
+                aria-label="Tahap pemindaian"
+              >
+                <span class="segmen-indikator" aria-hidden="true"></span>
+                <button
+                  type="button"
+                  class="seg-btn active"
+                  data-stage="crop"
+                  role="tab"
+                  aria-selected="true"
+                  id="tabStageCrop"
+                >
+                  <svg class="ikon" aria-hidden="true"><use href="#i-crop" /></svg>
+                  <span>1. Sudut &amp; Perspektif</span>
+                </button>
+                <button
+                  type="button"
+                  class="seg-btn"
+                  data-stage="scan"
+                  role="tab"
+                  aria-selected="false"
+                  id="tabStageScan"
+                >
+                  <svg class="ikon" aria-hidden="true"><use href="#i-scan" /></svg>
+                  <span>2. Hasil Pindaian</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="stage-toolbar-right" id="stageQuickTools">
+              <button
+                type="button"
+                class="mini-btn"
+                id="autoEdgeBtn"
+                title="Deteksi ulang tepi kertas secara otomatis"
+                disabled
+              >
+                <svg class="ikon" aria-hidden="true"><use href="#i-wand" /></svg>
+                <span>Deteksi Tepi</span>
+              </button>
+              <button
+                type="button"
+                class="mini-btn"
+                id="fullCornerBtn"
+                title="Rentangkan titik ke seluruh bidang gambar"
+                disabled
+              >
+                <span>Penuh</span>
+              </button>
+              <button
+                type="button"
+                class="mini-btn"
+                id="rotateCcwBtn"
+                title="Putar kiri 90°"
+                aria-label="Putar kiri 90 derajat"
+                disabled
+              >
+                <svg class="ikon" aria-hidden="true"><use href="#i-rotate-ccw" /></svg>
+              </button>
+              <button
+                type="button"
+                class="mini-btn"
+                id="rotateCwBtn"
+                title="Putar kanan 90°"
+                aria-label="Putar kanan 90 derajat"
+                disabled
+              >
+                <svg class="ikon" aria-hidden="true"><use href="#i-rotate" /></svg>
+              </button>
+            </div>
+          </div>
+
+          <!-- Panggung Kanvas Dokumen -->
+          <div class="viewport-box" id="viewportBox">
+            <!-- Keadaan Kosong: Dropzone Taktil -->
+            <div class="dropzone" id="emptyDropzone" role="button" tabindex="0" aria-label="Unggah, seret foto dokumen, atau buka kamera">
+              <span class="drop-icon-orb" aria-hidden="true">
+                <svg class="ikon" aria-hidden="true"><use href="#i-scan" /></svg>
+              </span>
+              <strong>Seret foto dokumen ke sini atau klik untuk memilih</strong>
+              <small>
+                Mendukung banyak halaman sekaligus (JPG, PNG, WebP) &middot; Bisa tempel langsung (<kbd>Ctrl V</kbd>) atau gunakan kamera.
+              </small>
+              <div class="drop-cta-row">
+                <span class="chip-hint">KTP &amp; Kartu</span>
+                <span class="chip-hint">Kontrak &amp; Surat A4</span>
+                <span class="chip-hint">Struk &amp; Nota</span>
+                <span class="chip-hint">Catatan Papan Tulis</span>
+              </div>
+            </div>
+
+            <!-- Mode 1: Panggung Koreksi Perspektif 4 Titik + Kaca Pembesar (Loupe) -->
+            <div class="crop-arena" id="cropArena" hidden>
+              <div class="crop-canvas-wrap" id="cropCanvasWrap">
+                <canvas id="sourceCanvas"></canvas>
+
+                <!-- Overlay SVG Garis Poligon Perspektif & Grid -->
+                <svg class="crop-quad-svg" id="cropQuadSvg" preserveAspectRatio="none">
+                  <defs>
+                    <mask id="quadDimMask">
+                      <rect x="0" y="0" width="100%" height="100%" fill="white" />
+                      <polygon id="quadMaskHole" points="" fill="black" />
+                    </mask>
+                  </defs>
+                  <rect x="0" y="0" width="100%" height="100%" class="quad-outside-dim" mask="url(#quadDimMask)" />
+                  <polygon id="quadPolygon" class="quad-poly" points="" />
+                  <line id="quadGridH1" class="quad-grid-line" />
+                  <line id="quadGridH2" class="quad-grid-line" />
+                  <line id="quadGridV1" class="quad-grid-line" />
+                  <line id="quadGridV2" class="quad-grid-line" />
+                </svg>
+
+                <!-- 4 Pegangan Sudut (TL, TR, BR, BL) -->
+                <button type="button" class="corner-handle" data-corner="0" aria-label="Sudut kiri atas"></button>
+                <button type="button" class="corner-handle" data-corner="1" aria-label="Sudut kanan atas"></button>
+                <button type="button" class="corner-handle" data-corner="2" aria-label="Sudut kanan bawah"></button>
+                <button type="button" class="corner-handle" data-corner="3" aria-label="Sudut kiri bawah"></button>
+
+                <!-- Kaca Pembesar Optik (Muncul saat menyeret titik sudut) -->
+                <div class="corner-loupe" id="cornerLoupe" hidden aria-hidden="true">
+                  <canvas id="loupeCanvas" width="132" height="132"></canvas>
+                  <span class="loupe-crosshair"></span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Mode 2: Panggung Pratinjau Hasil Pindaian Rata + Tanda Tangan / Stempel Dapat Digeser -->
+            <div class="scan-arena" id="scanArena" hidden>
+              <div class="scan-paper-stage" id="scanPaperStage">
+                <div class="scan-paper-frame" id="scanPaperFrame">
+                  <canvas id="scannedCanvas"></canvas>
+                  <div class="scan-laser-beam" id="scanLaserBeam" aria-hidden="true"></div>
+
+                  <!-- Elemen Tanda Tangan Interaktif di Atas Dokumen -->
+                  <div class="sig-floating" id="sigFloating" hidden>
+                    <img id="sigFloatingImg" alt="Tanda tangan pada dokumen" draggable="false" />
+                    <button type="button" class="sig-remove-btn" id="sigRemoveOverlayBtn" title="Hapus tanda tangan dari halaman ini" aria-label="Hapus tanda tangan">
+                      <svg class="ikon" aria-hidden="true"><use href="#i-close" /></svg>
+                    </button>
+                    <span class="sig-resize-handle" id="sigResizeHandle" title="Tarik untuk mengubah ukuran tanda tangan"></span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Indikator Pemrosesan Halus -->
+            <div class="processing-pill glass" id="processingPill" hidden role="status" aria-live="polite">
+              <span class="spinner-mini" aria-hidden="true"></span>
+              <span id="processingText">Meluruskan perspektif dokumen...</span>
+            </div>
+          </div>
+
+          <!-- Baris Aksi Cepat di Bawah Kanvas -->
+          <div class="stage-cta-bar" id="stageCtaBar" hidden>
+            <p class="stage-hint" id="stageHintText">
+              Seret keempat titik sudut agar pas dengan tepi kertas, lalu klik <strong>Terapkan &amp; Luruskan</strong>.
+            </p>
+            <div class="stage-cta-buttons">
+              <button type="button" class="btn primary" id="applyWarpBtn">
+                <svg class="ikon" aria-hidden="true"><use href="#i-check" /></svg>
+                <span id="applyWarpLabel">Terapkan &amp; Luruskan</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Baki Multi-Halaman Dokumen -->
+          <div class="pages-tray">
+            <div class="tray-head">
+              <div>
+                <strong id="pagesCountLabel">Halaman Dokumen (0 Halaman)</strong>
+                <small>Klik halaman untuk menyunting, gunakan panah untuk mengatur urutan halaman PDF.</small>
+              </div>
+              <div class="tray-actions">
+                <button type="button" class="btn btn-compact" id="addMorePageBtn">
+                  <svg class="ikon" aria-hidden="true"><use href="#i-plus" /></svg>
+                  <span>Tambah Halaman</span>
+                </button>
+                <button type="button" class="btn btn-compact" id="clearAllPagesBtn" hidden>
+                  <svg class="ikon" aria-hidden="true"><use href="#i-trash" /></svg>
+                  <span>Bersihkan</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="pages-strip" id="pagesStrip" role="listbox" aria-label="Daftar halaman dokumen">
+              <div class="pages-empty-note" id="pagesEmptyNote">
+                Belum ada halaman. Pindai dari kamera, unggah foto, atau klik <strong>Coba Contoh Dokumen</strong> di atas.
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- KOLOM KANAN: PANEL INSPEKTOR FILTER PEMINDAI, UKURAN KERTAS, TANDA TANGAN & EKSPOR PDF -->
+        <aside class="inspector-panel glass" aria-label="Pengaturan hasil pindaian dan ekspor dokumen">
+          <div
+            class="segmen inspector-tabs"
+            id="inspectorTabs"
+            style="--jumlah: 3; --indeks: 0"
+            role="tablist"
+            aria-label="Kategori pengaturan pemindai"
+          >
+            <span class="segmen-indikator" aria-hidden="true"></span>
+            <button type="button" class="seg-btn active" data-pane="filter" role="tab" aria-selected="true">
+              Filter Pindai
+            </button>
+            <button type="button" class="seg-btn" data-pane="kertas" role="tab" aria-selected="false">
+              Kertas &amp; TTD
+            </button>
+            <button type="button" class="seg-btn" data-pane="ekspor" role="tab" aria-selected="false">
+              Ekspor PDF
+            </button>
+          </div>
+
+          <!-- TAB 1: MODE FILTER DOKUMEN & PENAJAMAN -->
+          <div class="inspector-pane" id="paneFilter" role="tabpanel">
+            <div class="control-block">
+              <span class="field-label">Mode Pemindaian Optik</span>
+              <div class="filter-preset-grid" id="scanModeGrid" role="radiogroup" aria-label="Pilih mode filter dokumen">
+                <button type="button" class="mode-card active" data-filter="magic" role="radio" aria-checked="true">
+                  <span class="mode-preview mp-magic">Aa</span>
+                  <span class="mode-meta">
+                    <strong>Magic Color</strong>
+                    <small>Putihkan latar &amp; warna tajam</small>
+                  </span>
+                </button>
+
+                <button type="button" class="mode-card" data-filter="bw" role="radio" aria-checked="false">
+                  <span class="mode-preview mp-bw">Aa</span>
+                  <span class="mode-meta">
+                    <strong>Dokumen B&amp;W</strong>
+                    <small>Teks hitam pekat bebas bayangan</small>
+                  </span>
+                </button>
+
+                <button type="button" class="mode-card" data-filter="gray" role="radio" aria-checked="false">
+                  <span class="mode-preview mp-gray">Aa</span>
+                  <span class="mode-meta">
+                    <strong>Abu-abu Halus</strong>
+                    <small>Arsip &amp; foto bergradasi</small>
+                  </span>
+                </button>
+
+                <button type="button" class="mode-card" data-filter="original" role="radio" aria-checked="false">
+                  <span class="mode-preview mp-orig">Aa</span>
+                  <span class="mode-meta">
+                    <strong>Warna Asli</strong>
+                    <small>Tanpa pemutihan kertas</small>
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <div class="control-block">
+              <div class="slider-head">
+                <label for="contrastRange">Ketajaman Kontras &amp; Pemutih</label>
+                <output id="contrastVal" for="contrastRange">55%</output>
+              </div>
+              <input type="range" id="contrastRange" min="0" max="100" step="1" value="55" />
+
+              <div class="slider-head">
+                <label for="brightRange">Kecerahan Kertas</label>
+                <output id="brightVal" for="brightRange">0</output>
+              </div>
+              <input type="range" id="brightRange" min="-40" max="40" step="1" value="0" />
+
+              <div class="slider-head">
+                <label for="sharpenRange">Penajaman Teks (Unsharp)</label>
+                <output id="sharpenVal" for="sharpenRange">45%</output>
+              </div>
+              <input type="range" id="sharpenRange" min="0" max="100" step="1" value="45" />
+            </div>
+
+            <div class="pane-foot-row">
+              <button type="button" class="btn btn-compact" id="applyFilterAllBtn" title="Terapkan pengaturan filter ini ke seluruh halaman">
+                Terapkan ke Semua Halaman
+              </button>
+              <button type="button" class="btn btn-compact" id="resetFilterBtn">
+                Reset Filter
+              </button>
+            </div>
+          </div>
+
+          <!-- TAB 2: UKURAN KERTAS, MARGIN, & TANDA TANGAN DIGITAL -->
+          <div class="inspector-pane" id="paneKertas" role="tabpanel" hidden>
+            <div class="control-block">
+              <span class="field-label">Format &amp; Rasio Kertas PDF</span>
+              <div class="paper-chips" id="paperSizeChips">
+                <button type="button" class="chip-btn active" data-paper="auto">Otomatis</button>
+                <button type="button" class="chip-btn" data-paper="a4">A4 (210&times;297)</button>
+                <button type="button" class="chip-btn" data-paper="f4">F4 / Folio</button>
+                <button type="button" class="chip-btn" data-paper="letter">US Letter</button>
+                <button type="button" class="chip-btn" data-paper="idcard">Kartu / KTP</button>
+                <button type="button" class="chip-btn" data-paper="receipt">Struk Panjang</button>
+              </div>
+
+              <div class="slider-head">
+                <label for="marginRange">Margin Tepi Putih PDF</label>
+                <output id="marginVal" for="marginRange">12 mm</output>
+              </div>
+              <input type="range" id="marginRange" min="0" max="30" step="2" value="12" />
+            </div>
+
+            <div class="control-block">
+              <div class="sig-block-head">
+                <span class="field-label">Bubuhkan Tanda Tangan / Paraf</span>
+                <div class="sig-ink-dots" id="sigInkPicker" role="radiogroup" aria-label="Warna tinta tanda tangan">
+                  <button type="button" class="ink-dot active" data-ink="#0b1f3a" style="--ink-c:#0b1f3a" title="Tinta Biru Gelap" aria-label="Tinta biru gelap"></button>
+                  <button type="button" class="ink-dot" data-ink="#111111" style="--ink-c:#111111" title="Tinta Hitam" aria-label="Tinta hitam"></button>
+                  <button type="button" class="ink-dot" data-ink="#1047a9" style="--ink-c:#1047a9" title="Tinta Biru Pena" aria-label="Tinta biru pena"></button>
+                </div>
+              </div>
+
+              <div class="sig-pad-wrap">
+                <canvas id="sigPadCanvas" width="480" height="170"></canvas>
+                <span class="sig-pad-placeholder" id="sigPadPlaceholder">Goreskan tanda tangan di sini...</span>
+              </div>
+
+              <div class="pane-foot-row">
+                <button type="button" class="btn btn-compact" id="clearSigPadBtn">Bersihkan Pad</button>
+                <button type="button" class="btn btn-compact primary" id="placeSigBtn">
+                  <svg class="ikon" aria-hidden="true"><use href="#i-pen" /></svg>
+                  <span>Tempel ke Halaman</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 3: METADATA BERKAS, KUALITAS, & RINGKASAN UNDUHAN -->
+          <div class="inspector-pane" id="paneEkspor" role="tabpanel" hidden>
+            <div class="control-block">
+              <label class="field-group">
+                <span>Nama Berkas Dokumen</span>
+                <input
+                  type="text"
+                  id="docNameInput"
+                  maxlength="64"
+                  value="Pindaian-Dokumen"
+                  placeholder="Contoh: Kontrak-Kerja-2026"
+                />
+              </label>
+
+              <span class="field-label">Kualitas Resolusi Ekspor</span>
+              <div
+                class="segmen quality-seg"
+                id="qualitySeg"
+                style="--jumlah: 3; --indeks: 1"
+                role="radiogroup"
+                aria-label="Kualitas resolusi ekspor"
+              >
+                <span class="segmen-indikator" aria-hidden="true"></span>
+                <button type="button" class="seg-btn" data-quality="compact">Ringkas</button>
+                <button type="button" class="seg-btn active" data-quality="standard">Tajam HD</button>
+                <button type="button" class="seg-btn" data-quality="max">Maksimal</button>
+              </div>
+            </div>
+
+            <div class="doc-summary-card">
+              <div class="summary-row">
+                <span>Jumlah Halaman</span>
+                <strong id="sumPageCount">0 Halaman</strong>
+              </div>
+              <div class="summary-row">
+                <span>Ukuran Kertas PDF</span>
+                <strong id="sumPaperSize">Otomatis</strong>
+              </div>
+              <div class="summary-row">
+                <span>Pemrosesan</span>
+                <strong>Lokal 100% (Offline-Ready)</strong>
+              </div>
+            </div>
+          </div>
+
+          <!-- KOTAK EKSPOR UTAMA SELALU TERLIHAT DI BAWAH INSPEKTOR -->
+          <div class="export-box">
+            <div class="export-meta">
+              <span id="exportStatusInfo">Siap mengekspor <strong>PDF Multi-Halaman</strong> murni tanpa watermark</span>
+            </div>
+            <div class="export-actions">
+              <button type="button" class="btn primary full-btn" id="downloadPdfBtn" disabled>
+                <svg class="ikon" aria-hidden="true"><use href="#i-file-pdf" /></svg>
+                <span id="downloadPdfLabel">Unduh Dokumen PDF</span>
+              </button>
+              <div class="export-sub-actions">
+                <button type="button" class="btn btn-compact" id="downloadPngBtn" disabled>
+                  <svg class="ikon" aria-hidden="true"><use href="#i-download" /></svg>
+                  <span>Halaman PNG</span>
+                </button>
+                <button type="button" class="btn btn-compact" id="downloadJpgBtn" disabled>
+                  <svg class="ikon" aria-hidden="true"><use href="#i-download" /></svg>
+                  <span>Halaman JPG</span>
+                </button>
+                <button type="button" class="btn btn-compact" id="printDocBtn" disabled title="Cetak langsung dokumen">
+                  <svg class="ikon" aria-hidden="true"><use href="#i-print" /></svg>
+                  <span>Cetak</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </section>
+    </main>
+
+    <!-- ================= FOOTER SELARAS PORTOFOLIO ================= -->
+    <footer class="foot">
+      <div class="foot-left">
+        <span>&copy; <span id="yearNow"></span> <strong>Haikal Fadhili</strong>. Dirancang dalam ekosistem Liquid Glass.</span>
+      </div>
+      <div class="foot-right">
+        <button type="button" class="gerak-btn" id="toggleMotionBtn">Jeda animasi latar</button>
+        <a href="https://kenthungmusthofa.github.io/portofolio/#karya" class="top-jump">
+          <span>Lihat Karya Lainnya &nearr;</span>
+        </a>
+      </div>
+    </footer>
+  </div>
+
+  <!-- ================= MODAL KAMERA LANGSUNG (LIQUID GLASS) ================= -->
+  <div
+    class="overlay-backdrop"
+    id="cameraModal"
+    role="dialog"
+    aria-modal="true"
+    aria-hidden="true"
+    aria-label="Pemindai Kamera Langsung"
+  >
+    <div class="camera-sheet glass">
+      <div class="camera-head">
+        <div>
+          <strong>Pindai dari Kamera</strong>
+          <small>Posisikan dokumen di dalam bingkai pemandu agar lurus dan terang</small>
+        </div>
+        <button type="button" class="icon-btn" id="closeCameraBtn" aria-label="Tutup kamera">
+          <svg class="ikon" aria-hidden="true"><use href="#i-close" /></svg>
+        </button>
+      </div>
+
+      <div class="camera-viewport">
+        <video id="cameraVideo" autoplay playsinline muted></video>
+        <div class="camera-guide" aria-hidden="true">
+          <span class="cg-corner tl"></span>
+          <span class="cg-corner tr"></span>
+          <span class="cg-corner br"></span>
+          <span class="cg-corner bl"></span>
+        </div>
+      </div>
+
+      <div class="camera-controls">
+        <button type="button" class="btn" id="switchCameraBtn" title="Ganti kamera depan / belakang">
+          <svg class="ikon" aria-hidden="true"><use href="#i-switch-cam" /></svg>
+          <span>Ganti Kamera</span>
+        </button>
+        <button type="button" class="btn primary shutter-btn" id="capturePhotoBtn">
+          <svg class="ikon" aria-hidden="true"><use href="#i-camera" /></svg>
+          <span>Ambil Gambar</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Kapsul Melayang -->
+  <div class="toast glass" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="./script.js"></script>
+</body>
+</html>

@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="pkBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2ea6bc"/>
+      <stop offset="52%" stop-color="#146378"/>
+      <stop offset="100%" stop-color="#0d394c"/>
+    </linearGradient>
+    <linearGradient id="pkRim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.88"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#8fdfee" stop-opacity="0.58"/>
+    </linearGradient>
+    <linearGradient id="pkSheet" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.96"/>
+      <stop offset="100%" stop-color="#bfeff8" stop-opacity="0.72"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="18" fill="url(#pkBg)"/>
+  <rect x="2.5" y="2.5" width="59" height="59" rx="17.5" fill="none" stroke="url(#pkRim)" stroke-width="1.2"/>
+  <circle cx="48" cy="14" r="11" fill="#8fdfee" opacity="0.22"/>
+  <!-- Siku Pemindai Optik -->
+  <path d="M14 21v-5a3 3 0 0 1 3-3h5M42 13h5a3 3 0 0 1 3 3v5M50 43v5a3 3 0 0 1-3 3h-5M22 51h-5a3 3 0 0 1-3-3v-5" fill="none" stroke="#8fdfee" stroke-width="2.6" stroke-linecap="round"/>
+  <!-- Lembar Dokumen Kaca -->
+  <path d="M22 18h14l6 6v22a2.5 2.5 0 0 1-2.5 2.5h-17.5A2.5 2.5 0 0 1 19.5 46V20.5A2.5 2.5 0 0 1 22 18Z" fill="none" stroke="url(#pkSheet)" stroke-width="2.6" stroke-linejoin="round"/>
+  <path d="M36 18v6h6" fill="none" stroke="url(#pkSheet)" stroke-width="2.3" stroke-linejoin="round"/>
+  <!-- Sinar Laser Pemindai -->
+  <line x1="12" y1="33" x2="52" y2="33" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round"/>
+</svg>
