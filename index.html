@@ -45,7 +45,7 @@
   />
 
   <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg" />
-  <link rel="stylesheet" href="./style.css" />
+  <link rel="stylesheet" href="./style.css?v=20261217-v2" />
 </head>
 <body>
   <a class="skip" href="#utama">Langsung ke ruang pemindai dokumen</a>
@@ -828,13 +828,24 @@
         </button>
       </div>
 
-      <div class="camera-viewport">
+      <div class="camera-viewport" id="cameraViewport">
         <video id="cameraVideo" autoplay playsinline muted></video>
-        <div class="camera-guide" aria-hidden="true">
+        <svg class="camera-live-svg" id="cameraLiveSvg" preserveAspectRatio="none" aria-hidden="true">
+          <polygon id="cameraLivePoly" class="camera-live-poly" points="" />
+          <circle id="camCorner0" class="camera-live-dot" r="5" cx="-20" cy="-20" />
+          <circle id="camCorner1" class="camera-live-dot" r="5" cx="-20" cy="-20" />
+          <circle id="camCorner2" class="camera-live-dot" r="5" cx="-20" cy="-20" />
+          <circle id="camCorner3" class="camera-live-dot" r="5" cx="-20" cy="-20" />
+        </svg>
+        <div class="camera-guide" id="cameraGuide" aria-hidden="true">
           <span class="cg-corner tl"></span>
           <span class="cg-corner tr"></span>
           <span class="cg-corner br"></span>
           <span class="cg-corner bl"></span>
+        </div>
+        <div class="camera-detect-badge" id="cameraDetectBadge" role="status" aria-live="polite">
+          <span class="cam-detect-dot" aria-hidden="true"></span>
+          <span id="cameraDetectText">Arahkan kamera ke kertas atau nota</span>
         </div>
       </div>
 
@@ -854,6 +865,6 @@
   <!-- Toast Kapsul Melayang -->
   <div class="toast glass" id="toast" role="status" aria-live="polite" hidden></div>
 
-  <script src="./script.js"></script>
+  <script src="./script.js?v=20261217-v2"></script>
 </body>
 </html>

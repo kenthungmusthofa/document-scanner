@@ -3,6 +3,1681 @@
    100% Lokal di Browser · Selaras dengan Ekosistem Liquid Glass Portofolio
    ========================================================================== */
 
+// ===========================================================================
+// MESIN COMPUTER VISION MULTI-STRATEGI DETEKSI KERTAS, NOTA, STRUK & KARTU
+// ===========================================================================
+const PindaiKacaCV = (() => {
+  const clampNum = (v, min, max) => (v < min ? min : v > max ? max : v);
+
+  // Separable 1D prefix-sum box dilation: O(w*h) untuk radius berapa pun
+  const dilateBox = (src, w, h, r) => {
+    if (r <= 0) return new Uint8Array(src);
+    const total = w * h;
+    const tmp = new Uint8Array(total);
+    const dst = new Uint8Array(total);
+    const rowPref = new Int32Array(w + 1);
+    for (let y = 0; y < h; y++) {
+      const off = y * w;
+      rowPref[0] = 0;
+      for (let x = 0; x < w; x++) rowPref[x + 1] = rowPref[x] + src[off + x];
+      for (let x = 0; x < w; x++) {
+        const x0 = x - r < 0 ? 0 : x - r;
+        const x1 = x + r + 1 > w ? w : x + r + 1;
+        tmp[off + x] = rowPref[x1] - rowPref[x0] > 0 ? 1 : 0;
+      }
+    }
+    const colPref = new Int32Array(h + 1);
+    for (let x = 0; x < w; x++) {
+      colPref[0] = 0;
+      for (let y = 0; y < h; y++) colPref[y + 1] = colPref[y] + tmp[y * w + x];
+      for (let y = 0; y < h; y++) {
+        const y0 = y - r < 0 ? 0 : y - r;
+        const y1 = y + r + 1 > h ? h : y + r + 1;
+        dst[y * w + x] = colPref[y1] - colPref[y0] > 0 ? 1 : 0;
+      }
+    }
+    return dst;
+  };
+
+  // Separable 1D prefix-sum box erosion: O(w*h)
+  const erodeBox = (src, w, h, r) => {
+    if (r <= 0) return new Uint8Array(src);
+    const total = w * h;
+    const tmp = new Uint8Array(total);
+    const dst = new Uint8Array(total);
+    const rowPref = new Int32Array(w + 1);
+    for (let y = 0; y < h; y++) {
+      const off = y * w;
+      rowPref[0] = 0;
+      for (let x = 0; x < w; x++) rowPref[x + 1] = rowPref[x] + src[off + x];
+      for (let x = 0; x < w; x++) {
+        const x0 = x - r < 0 ? 0 : x - r;
+        const x1 = x + r + 1 > w ? w : x + r + 1;
+        tmp[off + x] = rowPref[x1] - rowPref[x0] === x1 - x0 ? 1 : 0;
+      }
+    }
+    const colPref = new Int32Array(h + 1);
+    for (let x = 0; x < w; x++) {
+      colPref[0] = 0;
+      for (let y = 0; y < h; y++) colPref[y + 1] = colPref[y] + tmp[y * w + x];
+      for (let y = 0; y < h; y++) {
+        const y0 = y - r < 0 ? 0 : y - r;
+        const y1 = y + r + 1 > h ? h : y + r + 1;
+        dst[y * w + x] = colPref[y1] - colPref[y0] === y1 - y0 ? 1 : 0;
+      }
+    }
+    return dst;
+  };
+
+  const morphClose = (src, w, h, r) => erodeBox(dilateBox(src, w, h, r), w, h, r);
+  const morphOpen = (src, w, h, r) => dilateBox(erodeBox(src, w, h, r), w, h, r);
+
+  // Tutup seluruh lubang teks/tabel/logo di dalam poligon dokumen
+  const fillInteriorHoles = (mask, w, h) => {
+    const total = w * h;
+    const ext = new Uint8Array(total);
+    const queue = new Int32Array(total);
+    let head = 0;
+    let tail = 0;
+
+    const trySeed = (idx) => {
+      if (!mask[idx] && !ext[idx]) {
+        ext[idx] = 1;
+        queue[tail++] = idx;
+      }
+    };
+
+    for (let x = 0; x < w; x++) {
+      trySeed(x);
+      trySeed((h - 1) * w + x);
+    }
+    for (let y = 1; y < h - 1; y++) {
+      trySeed(y * w);
+      trySeed(y * w + (w - 1));
+    }
+
+    while (head < tail) {
+      const idx = queue[head++];
+      const x = idx % w;
+      const y = (idx / w) | 0;
+      if (x > 0) {
+        const n = idx - 1;
+        if (!mask[n] && !ext[n]) { ext[n] = 1; queue[tail++] = n; }
+      }
+      if (x < w - 1) {
+        const n = idx + 1;
+        if (!mask[n] && !ext[n]) { ext[n] = 1; queue[tail++] = n; }
+      }
+      if (y > 0) {
+        const n = idx - w;
+        if (!mask[n] && !ext[n]) { ext[n] = 1; queue[tail++] = n; }
+      }
+      if (y < h - 1) {
+        const n = idx + w;
+        if (!mask[n] && !ext[n]) { ext[n] = 1; queue[tail++] = n; }
+      }
+    }
+
+    const filled = new Uint8Array(total);
+    for (let i = 0; i < total; i++) {
+      filled[i] = ext[i] ? 0 : 1;
+    }
+    return filled;
+  };
+
+  // Otsu threshold pada Float32Array terkuantisasi 256 bin
+  const computeOtsu = (arr, minVal, maxVal) => {
+    const span = maxVal - minVal;
+    if (span <= 1e-4) return minVal;
+    const hist = new Int32Array(256);
+    const len = arr.length;
+    const invSpan = 255 / span;
+    for (let i = 0; i < len; i++) {
+      let b = ((arr[i] - minVal) * invSpan) | 0;
+      if (b < 0) b = 0;
+      else if (b > 255) b = 255;
+      hist[b]++;
+    }
+
+    let sumAll = 0;
+    for (let i = 0; i < 256; i++) sumAll += i * hist[i];
+
+    let sumB = 0;
+    let wB = 0;
+    let maxVar = -1;
+    let bestBin = 128;
+
+    for (let t = 0; t < 256; t++) {
+      wB += hist[t];
+      if (wB === 0) continue;
+      const wF = len - wB;
+      if (wF === 0) break;
+      sumB += t * hist[t];
+      const mB = sumB / wB;
+      const mF = (sumAll - sumB) / wF;
+      const diff = mB - mF;
+      const between = wB * wF * diff * diff;
+      if (between > maxVar) {
+        maxVar = between;
+        bestBin = t;
+      }
+    }
+    return minVal + (bestBin / 255) * span;
+  };
+
+  const percentileFloat = (arr, q) => {
+    let minV = Infinity;
+    let maxV = -Infinity;
+    const n = arr.length;
+    if (n === 0) return 0;
+    for (let i = 0; i < n; i++) {
+      const v = arr[i];
+      if (v < minV) minV = v;
+      if (v > maxV) maxV = v;
+    }
+    if (maxV - minV <= 1e-5) return minV;
+    const hist = new Int32Array(256);
+    const inv = 255 / (maxV - minV);
+    for (let i = 0; i < n; i++) {
+      let b = ((arr[i] - minV) * inv) | 0;
+      if (b < 0) b = 0;
+      else if (b > 255) b = 255;
+      hist[b]++;
+    }
+    const target = Math.max(1, Math.round(n * q));
+    let acc = 0;
+    for (let b = 0; b < 256; b++) {
+      acc += hist[b];
+      if (acc >= target) return minV + (b / 255) * (maxV - minV);
+    }
+    return maxV;
+  };
+
+  // Connected Component Labeling cepat (4-connected BFS) -> kembalikan top 2 komponen layak
+  const extractTopComponents = (mask, w, h) => {
+    const total = w * h;
+    const visited = new Uint8Array(total);
+    const queue = new Int32Array(total);
+    const minArea = Math.max(20, Math.round(total * 0.022));
+    const maxArea = Math.round(total * 0.972);
+    const candidates = [];
+
+    for (let start = 0; start < total; start++) {
+      if (!mask[start] || visited[start]) continue;
+      let head = 0;
+      let tail = 0;
+      visited[start] = 1;
+      queue[tail++] = start;
+
+      let minX = w, maxX = 0, minY = h, maxY = 0;
+      let sumX = 0, sumY = 0;
+      let topTouch = 0, botTouch = 0, leftTouch = 0, rightTouch = 0;
+
+      while (head < tail) {
+        const idx = queue[head++];
+        const x = idx % w;
+        const y = (idx / w) | 0;
+        sumX += x;
+        sumY += y;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+        if (y <= 1) topTouch++;
+        if (y >= h - 2) botTouch++;
+        if (x <= 1) leftTouch++;
+        if (x >= w - 2) rightTouch++;
+
+        if (x > 0) {
+          const n = idx - 1;
+          if (mask[n] && !visited[n]) { visited[n] = 1; queue[tail++] = n; }
+        }
+        if (x < w - 1) {
+          const n = idx + 1;
+          if (mask[n] && !visited[n]) { visited[n] = 1; queue[tail++] = n; }
+        }
+        if (y > 0) {
+          const n = idx - w;
+          if (mask[n] && !visited[n]) { visited[n] = 1; queue[tail++] = n; }
+        }
+        if (y < h - 1) {
+          const n = idx + w;
+          if (mask[n] && !visited[n]) { visited[n] = 1; queue[tail++] = n; }
+        }
+      }
+
+      const area = tail;
+      if (area < minArea || area > maxArea) continue;
+
+      const bw = maxX - minX + 1;
+      const bh = maxY - minY + 1;
+      if (bw < Math.max(8, w * 0.06) || bh < Math.max(8, h * 0.06)) continue;
+
+      // Tolak komponen cincin latar belakang yang menyentuh ke-4 sisi tepi luar sekaligus tetapi berlubang di tengah
+      const sidesTouched =
+        (topTouch > w * 0.25 ? 1 : 0) +
+        (botTouch > w * 0.25 ? 1 : 0) +
+        (leftTouch > h * 0.25 ? 1 : 0) +
+        (rightTouch > h * 0.25 ? 1 : 0);
+      const centerIdx = ((h >> 1) * w) + (w >> 1);
+      if (sidesTouched >= 4 && area > total * 0.88) continue;
+
+      const cx = sumX / area;
+      const cy = sumY / area;
+      const normDistCenter = Math.hypot((cx - w * 0.5) / w, (cy - h * 0.5) / h);
+      const centralWeight = clampNum(1.25 - normDistCenter * 1.15, 0.35, 1.25);
+      const bboxFill = area / Math.max(1, bw * bh);
+      if (bboxFill < 0.22) continue;
+
+      const compPixels = new Int32Array(area);
+      for (let k = 0; k < area; k++) compPixels[k] = queue[k];
+
+      const rankScore =
+        Math.pow(area / total, 0.65) *
+        centralWeight *
+        Math.min(1, bboxFill * 1.35) *
+        (sidesTouched >= 3 && !mask[centerIdx] ? 0.3 : 1.0);
+
+      candidates.push({
+        pixels: compPixels,
+        area,
+        minX,
+        maxX,
+        minY,
+        maxY,
+        cx,
+        cy,
+        rankScore,
+      });
+    }
+
+    candidates.sort((a, b) => b.rankScore - a.rankScore);
+    return candidates.slice(0, 2);
+  };
+
+  // Monotone Chain Convex Hull dari kolom minY/maxY terurut: O(w) super cepat
+  const computeComponentHullAndBoundary = (comp, w, h) => {
+    const compMask = new Uint8Array(w * h);
+    const px = comp.pixels;
+    const minYCol = new Int32Array(w).fill(h + 1);
+    const maxYCol = new Int32Array(w).fill(-1);
+
+    for (let i = 0; i < px.length; i++) {
+      const idx = px[i];
+      compMask[idx] = 1;
+      const x = idx % w;
+      const y = (idx / w) | 0;
+      if (y < minYCol[x]) minYCol[x] = y;
+      if (y > maxYCol[x]) maxYCol[x] = y;
+    }
+
+    const boundary = [];
+    for (let i = 0; i < px.length; i++) {
+      const idx = px[i];
+      const x = idx % w;
+      const y = (idx / w) | 0;
+      if (
+        x === 0 || x === w - 1 || y === 0 || y === h - 1 ||
+        !compMask[idx - 1] || !compMask[idx + 1] || !compMask[idx - w] || !compMask[idx + w]
+      ) {
+        boundary.push({ x, y });
+      }
+    }
+
+    const sortedPts = [];
+    for (let x = comp.minX; x <= comp.maxX; x++) {
+      if (maxYCol[x] < 0) continue;
+      sortedPts.push({ x, y: minYCol[x] });
+      if (maxYCol[x] !== minYCol[x]) {
+        sortedPts.push({ x, y: maxYCol[x] });
+      }
+    }
+
+    if (sortedPts.length < 4) return { hull: sortedPts, boundary, compMask };
+
+    const cross = (o, a, b) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+    const lower = [];
+    for (let i = 0; i < sortedPts.length; i++) {
+      const p = sortedPts[i];
+      while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) {
+        lower.pop();
+      }
+      lower.push(p);
+    }
+    const upper = [];
+    for (let i = sortedPts.length - 1; i >= 0; i--) {
+      const p = sortedPts[i];
+      while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) {
+        upper.pop();
+      }
+      upper.push(p);
+    }
+    lower.pop();
+    upper.pop();
+    const hull = lower.concat(upper); // searah jarum jam di koordinat layar (y ke bawah)
+    return { hull, boundary, compMask };
+  };
+
+  const polygonArea = (pts) => {
+    const n = pts.length;
+    if (n < 3) return 0;
+    let s = 0;
+    for (let i = 0; i < n; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % n];
+      s += a.x * b.y - b.x * a.y;
+    }
+    return Math.abs(s) * 0.5;
+  };
+
+  const polygonPerimeter = (pts) => {
+    let p = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % pts.length];
+      p += Math.hypot(b.x - a.x, b.y - a.y);
+    }
+    return p;
+  };
+
+  // Ramer-Douglas-Peucker pada poligon tertutup
+  const simplifyClosedHull = (hull, targetMaxVerts = 12) => {
+    if (hull.length <= 4) return hull.slice();
+    const perim = polygonPerimeter(hull);
+
+    const rdpOpen = (pts, eps) => {
+      if (pts.length <= 2) return pts.slice();
+      const first = pts[0];
+      const last = pts[pts.length - 1];
+      const dx = last.x - first.x;
+      const dy = last.y - first.y;
+      const len = Math.hypot(dx, dy);
+      let maxDist = -1;
+      let idx = -1;
+      for (let i = 1; i < pts.length - 1; i++) {
+        const p = pts[i];
+        const d =
+          len > 1e-6
+            ? Math.abs(dy * p.x - dx * p.y + last.x * first.y - last.y * first.x) / len
+            : Math.hypot(p.x - first.x, p.y - first.y);
+        if (d > maxDist) {
+          maxDist = d;
+          idx = i;
+        }
+      }
+      if (maxDist > eps && idx > 0) {
+        const left = rdpOpen(pts.slice(0, idx + 1), eps);
+        const right = rdpOpen(pts.slice(idx), eps);
+        return left.slice(0, -1).concat(right);
+      }
+      return [first, last];
+    };
+
+    // Cari pasangan titik terjauh sebagai jangkar pembelah poligon tertutup
+    let iA = 0;
+    let maxD0 = -1;
+    for (let i = 1; i < hull.length; i++) {
+      const d = (hull[i].x - hull[0].x) ** 2 + (hull[i].y - hull[0].y) ** 2;
+      if (d > maxD0) { maxD0 = d; iA = i; }
+    }
+    let iB = 0;
+    let maxD1 = -1;
+    for (let i = 0; i < hull.length; i++) {
+      const d = (hull[i].x - hull[iA].x) ** 2 + (hull[i].y - hull[iA].y) ** 2;
+      if (d > maxD1) { maxD1 = d; iB = i; }
+    }
+
+    const buildChain = (from, to) => {
+      const arr = [];
+      let cur = from;
+      while (true) {
+        arr.push(hull[cur]);
+        if (cur === to) break;
+        cur = (cur + 1) % hull.length;
+      }
+      return arr;
+    };
+
+    const chain1 = buildChain(iA, iB);
+    const chain2 = buildChain(iB, iA);
+
+    let eps = Math.max(1.1, perim * 0.008);
+    let best = hull.slice();
+    for (let step = 0; step < 9; step++) {
+      const s1 = rdpOpen(chain1, eps);
+      const s2 = rdpOpen(chain2, eps);
+      const merged = s1.slice(0, -1).concat(s2.slice(0, -1));
+      if (merged.length >= 4) {
+        best = merged;
+        if (merged.length <= targetMaxVerts) break;
+      } else {
+        break;
+      }
+      eps *= 1.38;
+    }
+    return best;
+  };
+
+  const intersectTwoLines = (L1, L2) => {
+    const det = L1.a * L2.b - L2.a * L1.b;
+    if (Math.abs(det) < 1e-6) return null;
+    return {
+      x: (L1.b * L2.c - L2.b * L1.c) / det,
+      y: (L2.a * L1.c - L1.a * L2.c) / det,
+    };
+  };
+
+  const lineFromPts = (p1, p2) => {
+    const dx = p2.x - p1.x;
+    const dy = p2.y - p1.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-5) return null;
+    const a = -dy / len;
+    const b = dx / len;
+    const c = -(a * p1.x + b * p1.y);
+    return { a, b, c, len, p1, p2 };
+  };
+
+  // Urutkan 4 sudut searah jarum jam [TL, TR, BR, BL] secara invarian terhadap rotasi & rasio aspek struk/KTP
+  const orderQuadClockwise = (pts) => {
+    const cx = (pts[0].x + pts[1].x + pts[2].x + pts[3].x) * 0.25;
+    const cy = (pts[0].y + pts[1].y + pts[2].y + pts[3].y) * 0.25;
+    const withAng = pts.map((p) => ({
+      x: p.x,
+      y: p.y,
+      ang: Math.atan2(p.y - cy, p.x - cx),
+    }));
+    // Di koordinat layar (x kanan, y bawah), atan2 meningkat searah jarum jam!
+    withAng.sort((a, b) => a.ang - b.ang);
+
+    // Pilih pergeseran siklik di mana sisi pertama (TL -> TR) mengarah paling ke +X (sudut di (-45°, +45°])
+    let bestStart = 0;
+    let bestDirScore = -Infinity;
+    for (let i = 0; i < 4; i++) {
+      const a = withAng[i];
+      const b = withAng[(i + 1) % 4];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const len = Math.hypot(dx, dy);
+      if (len < 1e-5) continue;
+      const tx = dx / len;
+      const ty = dy / len;
+      // Tie-break halus di tepat ±45° agar memilih sisi yang lebih di atas
+      const dirScore = tx - 0.04 * ty;
+      if (dirScore > bestDirScore) {
+        bestDirScore = dirScore;
+        bestStart = i;
+      }
+    }
+
+    return [
+      { x: withAng[bestStart].x, y: withAng[bestStart].y },
+      { x: withAng[(bestStart + 1) % 4].x, y: withAng[(bestStart + 1) % 4].y },
+      { x: withAng[(bestStart + 2) % 4].x, y: withAng[(bestStart + 2) % 4].y },
+      { x: withAng[(bestStart + 3) % 4].x, y: withAng[(bestStart + 3) % 4].y },
+    ];
+  };
+
+  // Evaluasi geometri kuadrilateral konveks (sudut dalam, keseimbangan sisi berhadapan, rasio aspek)
+  const evaluateQuadGeometry = (q, w, h) => {
+    const minSideFloor = Math.min(w, h) * 0.065;
+    const lens = [0, 0, 0, 0];
+    let sign = 0;
+
+    for (let i = 0; i < 4; i++) {
+      const p0 = q[i];
+      const p1 = q[(i + 1) % 4];
+      const p2 = q[(i + 2) % 4];
+      lens[i] = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+      if (lens[i] < minSideFloor) return null;
+
+      const cr = (p1.x - p0.x) * (p2.y - p1.y) - (p1.y - p0.y) * (p2.x - p1.x);
+      if (Math.abs(cr) < 1e-3) return null;
+      const s = cr > 0 ? 1 : -1;
+      if (sign === 0) sign = s;
+      else if (sign !== s) return null;
+    }
+
+    let anglePenaltySum = 0;
+    for (let i = 0; i < 4; i++) {
+      const prev = q[(i + 3) % 4];
+      const cur = q[i];
+      const next = q[(i + 1) % 4];
+      const ux = prev.x - cur.x;
+      const uy = prev.y - cur.y;
+      const vx = next.x - cur.x;
+      const vy = next.y - cur.y;
+      const lu = Math.hypot(ux, uy);
+      const lv = Math.hypot(vx, vy);
+      const cosA = clampNum((ux * vx + uy * vy) / (lu * lv), -1, 1);
+      const deg = (Math.acos(cosA) * 180) / Math.PI;
+      if (deg < 36 || deg > 146) return null;
+      anglePenaltySum += Math.abs(deg - 90);
+    }
+
+    const oppW = Math.min(lens[0], lens[2]) / Math.max(lens[0], lens[2]);
+    const oppH = Math.min(lens[1], lens[3]) / Math.max(lens[1], lens[3]);
+    if (oppW < 0.30 || oppH < 0.30) return null;
+
+    const avgW = (lens[0] + lens[2]) * 0.5;
+    const avgH = (lens[1] + lens[3]) * 0.5;
+    const aspect = Math.max(avgW, avgH) / Math.max(1, Math.min(avgW, avgH));
+    if (aspect > 6.8) return null;
+
+    const area = polygonArea(q);
+    const areaFrac = area / (w * h);
+    if (areaFrac < 0.022 || areaFrac > 0.972) return null;
+
+    const angleScore = clampNum(1 - anglePenaltySum / 150, 0.15, 1);
+    const parallelScore = Math.sqrt(oppW * oppH);
+    const rectScore = angleScore * 0.62 + parallelScore * 0.38;
+    return { area, areaFrac, rectScore, lens, aspect };
+  };
+
+  const distPointToSeg = (px, py, ax, ay, bx, by) => {
+    const vx = bx - ax;
+    const vy = by - ay;
+    const l2 = vx * vx + vy * vy;
+    if (l2 < 1e-6) return Math.hypot(px - ax, py - ay);
+    const t = clampNum(((px - ax) * vx + (py - ay) * vy) / l2, 0, 1);
+    return Math.hypot(px - (ax + t * vx), py - (ay + t * vy));
+  };
+
+  // Cari kuadrilateral terbaik dari Convex Hull (gabungan 4-Edge Line Intersection & 4-Vertex Hull Subset)
+  const fitQuadToComponent = (comp, w, h) => {
+    const { hull, boundary, compMask } = computeComponentHullAndBoundary(comp, w, h);
+    if (hull.length < 3 || boundary.length < 16) return [];
+
+    const hullArea = Math.max(1, polygonArea(hull));
+    const simp = simplifyClosedHull(hull, 12);
+    if (simp.length < 3) return [];
+
+    // Sampel titik batas luar komponen secara merata untuk mengukur kecocokan kontur
+    const sampleStep = Math.max(1, Math.floor(boundary.length / 84));
+    const bSample = [];
+    for (let i = 0; i < boundary.length; i += sampleStep) {
+      bSample.push(boundary[i]);
+    }
+
+    const scoreGeometricFit = (rawQuad, isExtrapolated) => {
+      const padX = w * 0.09;
+      const padY = h * 0.09;
+      for (let i = 0; i < 4; i++) {
+        if (
+          rawQuad[i].x < -padX || rawQuad[i].x > w - 1 + padX ||
+          rawQuad[i].y < -padY || rawQuad[i].y > h - 1 + padY
+        ) {
+          return -1;
+        }
+      }
+      const q = orderQuadClockwise(rawQuad);
+      const geom = evaluateQuadGeometry(q, w, h);
+      if (!geom) return -1;
+
+      const areaRatio = geom.area / hullArea;
+      const maxRatio = isExtrapolated ? 1.38 : 1.06;
+      if (areaRatio < 0.72 || areaRatio > maxRatio) return -1;
+
+      // Hitung dukungan kontur batas pada ke-4 sisi kuadrilateral
+      let nearCount = 0;
+      const sideHits = [0, 0, 0, 0];
+      for (let k = 0; k < bSample.length; k++) {
+        const bp = bSample[k];
+        let bestD = Infinity;
+        let bestS = 0;
+        for (let s = 0; s < 4; s++) {
+          const a = q[s];
+          const b = q[(s + 1) % 4];
+          const d = distPointToSeg(bp.x, bp.y, a.x, a.y, b.x, b.y);
+          if (d < bestD) {
+            bestD = d;
+            bestS = s;
+          }
+        }
+        if (bestD <= 2.8) {
+          nearCount++;
+          sideHits[bestS]++;
+        }
+      }
+
+      const boundarySupport = nearCount / Math.max(1, bSample.length);
+      let activeSides = 0;
+      for (let s = 0; s < 4; s++) if (sideHits[s] >= 2) activeSides++;
+      if (activeSides < 4) return -1;
+
+      // Penalti lembut hanya jika area hasil ekstrapolasi jauh melebihi luas komponen
+      const areaHarmony =
+        areaRatio <= 1.04
+          ? areaRatio
+          : Math.max(0.55, 1.0 - (areaRatio - 1.04) * 0.85);
+
+      return boundarySupport * 0.52 + geom.rectScore * 0.30 + areaHarmony * 0.18;
+    };
+
+    let bestEdgeQuad = null;
+    let bestEdgeScore = -1;
+
+    // 1) 4-Edge Line Intersection: memulihkan sudut yang tumpul / bulat / tertutup jempol!
+    const edges = [];
+    for (let i = 0; i < simp.length; i++) {
+      const ln = lineFromPts(simp[i], simp[(i + 1) % simp.length]);
+      if (ln && ln.len >= 4) edges.push({ ...ln, idx: i });
+    }
+    if (edges.length >= 4) {
+      const topEdges = edges
+        .slice()
+        .sort((a, b) => b.len - a.len)
+        .slice(0, 10)
+        .sort((a, b) => a.idx - b.idx);
+
+      const m = topEdges.length;
+      for (let i = 0; i < m - 3; i++) {
+        for (let j = i + 1; j < m - 2; j++) {
+          const p01 = intersectTwoLines(topEdges[i], topEdges[j]);
+          if (!p01) continue;
+          for (let k = j + 1; k < m - 1; k++) {
+            const p12 = intersectTwoLines(topEdges[j], topEdges[k]);
+            if (!p12) continue;
+            for (let l = k + 1; l < m; l++) {
+              const p23 = intersectTwoLines(topEdges[k], topEdges[l]);
+              if (!p23) continue;
+              const p30 = intersectTwoLines(topEdges[l], topEdges[i]);
+              if (!p30) continue;
+              const cand = [p01, p12, p23, p30];
+              const sc = scoreGeometricFit(cand, true);
+              if (sc > bestEdgeScore) {
+                bestEdgeScore = sc;
+                bestEdgeQuad = orderQuadClockwise(cand);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 2) 4-Vertex Subset pada Hull yang disederhanakan
+    let bestVertQuad = null;
+    let bestVertScore = -1;
+    if (simp.length >= 4) {
+      const m = simp.length;
+      for (let i = 0; i < m - 3; i++) {
+        for (let j = i + 1; j < m - 2; j++) {
+          for (let k = j + 1; k < m - 1; k++) {
+            for (let l = k + 1; l < m; l++) {
+              const cand = [simp[i], simp[j], simp[k], simp[l]];
+              const sc = scoreGeometricFit(cand, false);
+              if (sc > bestVertScore) {
+                bestVertScore = sc;
+                bestVertQuad = orderQuadClockwise(cand);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    const out = [];
+    if (bestEdgeQuad) out.push({ quad: bestEdgeQuad, compMask });
+    if (bestVertQuad) out.push({ quad: bestVertQuad, compMask });
+    return out;
+  };
+
+  // Bilinear sample pada Float32Array
+  const sampleBilinear = (arr, w, h, x, y) => {
+    const cx = clampNum(x, 0, w - 1.001);
+    const cy = clampNum(y, 0, h - 1.001);
+    const x0 = cx | 0;
+    const y0 = cy | 0;
+    const fx = cx - x0;
+    const fy = cy - y0;
+    const i00 = y0 * w + x0;
+    const v0 = arr[i00] * (1 - fx) + arr[i00 + 1] * fx;
+    const v1 = arr[i00 + w] * (1 - fx) + arr[i00 + w + 1] * fx;
+    return v0 * (1 - fy) + v1 * fy;
+  };
+
+  // Mini-RANSAC + Total Least Squares Sobel Edge Snapping (kebal jempol/bayangan lokal, presisi sub-piksel)
+  const refineQuadWithSobel = (quad, gx, gy, mag, w, h, gradFloor) => {
+    const refinedLines = [];
+    const borderEps = 2.2;
+
+    for (let s = 0; s < 4; s++) {
+      const p1 = quad[s];
+      const p2 = quad[(s + 1) % 4];
+      const baseLine = lineFromPts(p1, p2);
+      if (!baseLine) return quad;
+
+      // Jika sisi ini menempel tepat pada tepi bingkai luar gambar (mis. nota menyentuh tepi bawah), pertahankan!
+      const onFrameBorder =
+        (p1.x <= borderEps && p2.x <= borderEps) ||
+        (p1.x >= w - 1 - borderEps && p2.x >= w - 1 - borderEps) ||
+        (p1.y <= borderEps && p2.y <= borderEps) ||
+        (p1.y >= h - 1 - borderEps && p2.y >= h - 1 - borderEps);
+
+      if (onFrameBorder || baseLine.len < 12) {
+        refinedLines.push(baseLine);
+        continue;
+      }
+
+      const len = baseLine.len;
+      const tx = (p2.x - p1.x) / len;
+      const ty = (p2.y - p1.y) / len;
+      // Untuk poligon searah jarum jam, normal keluar adalah (ty, -tx)
+      const nx = ty;
+      const ny = -tx;
+
+      const stations = Math.min(48, Math.max(14, Math.round(len * 0.72)));
+      const snappedPts = [];
+
+      // Hanya sampel 14%..86% bagian tengah sisi agar sudut bulat / jempol di ujung sudut tidak mengganggu
+      for (let k = 0; k < stations; k++) {
+        const t = 0.14 + (0.72 * k) / Math.max(1, stations - 1);
+        const bx = p1.x + (p2.x - p1.x) * t;
+        const by = p1.y + (p2.y - p1.y) * t;
+        if (bx < 2 || bx > w - 3 || by < 2 || by > h - 3) continue;
+
+        let bestResp = 0;
+        let bestD = 0;
+        let bestMag = 0;
+
+        for (let d = -4.5; d <= 4.5; d += 0.5) {
+          const sx = bx + nx * d;
+          const sy = by + ny * d;
+          if (sx < 1 || sx >= w - 2 || sy < 1 || sy >= h - 2) continue;
+          const m = sampleBilinear(mag, w, h, sx, sy);
+          if (m < gradFloor) continue;
+          const ix = Math.round(sx);
+          const iy = Math.round(sy);
+          const gIdx = iy * w + ix;
+          const gNorm = Math.hypot(gx[gIdx], gy[gIdx]) + 1e-4;
+          const align = Math.abs(gx[gIdx] * nx + gy[gIdx] * ny) / gNorm;
+          if (align < 0.55) continue;
+          const resp = m * (0.4 + 0.6 * align) * (1 - 0.045 * Math.abs(d));
+          if (resp > bestResp) {
+            bestResp = resp;
+            bestD = d;
+            bestMag = m;
+          }
+        }
+
+        if (bestResp > 0 && bestMag >= gradFloor) {
+          // Interpolasi puncak parabolik sub-piksel ±0.5px sepanjang normal
+          const mMinus = sampleBilinear(mag, w, h, bx + nx * (bestD - 0.5), by + ny * (bestD - 0.5));
+          const mCenter = bestMag;
+          const mPlus = sampleBilinear(mag, w, h, bx + nx * (bestD + 0.5), by + ny * (bestD + 0.5));
+          const denom = 2 * (mMinus - 2 * mCenter + mPlus);
+          let subShift = 0;
+          if (Math.abs(denom) > 1e-4 && mCenter >= mMinus && mCenter >= mPlus) {
+            subShift = clampNum((0.5 * (mMinus - mPlus)) / denom, -0.45, 0.45);
+          }
+          const finalD = bestD + subShift;
+          snappedPts.push({
+            x: bx + nx * finalD,
+            y: by + ny * finalD,
+            w: Math.sqrt(bestResp),
+          });
+        }
+      }
+
+      if (snappedPts.length < 7) {
+        refinedLines.push(baseLine);
+        continue;
+      }
+
+      // Mini-RANSAC deterministik: ambil pasangan titik berjauhan untuk mengabaikan outlier jempol/bayangan
+      const nPts = snappedPts.length;
+      let bestInliers = null;
+      let bestInlierWeight = -1;
+
+      for (let pairIdx = 0; pairIdx < 16; pairIdx++) {
+        const i1 = Math.floor(((pairIdx % 4) * 0.12 + 0.02) * (nPts - 1));
+        const i2 = Math.min(
+          nPts - 1,
+          Math.max(i1 + 2, Math.floor((0.62 + ((pairIdx >> 2) * 0.11)) * (nPts - 1)))
+        );
+        const candLn = lineFromPts(snappedPts[i1], snappedPts[i2]);
+        if (!candLn) continue;
+
+        let wSum = 0;
+        const inliers = [];
+        for (let m = 0; m < nPts; m++) {
+          const sp = snappedPts[m];
+          const dist = Math.abs(candLn.a * sp.x + candLn.b * sp.y + candLn.c);
+          if (dist <= 1.25) {
+            wSum += sp.w * (1.35 - dist * 0.4);
+            inliers.push(sp);
+          }
+        }
+        if (inliers.length >= 6 && wSum > bestInlierWeight) {
+          bestInlierWeight = wSum;
+          bestInliers = inliers;
+        }
+      }
+
+      if (!bestInliers || bestInliers.length < Math.max(6, Math.floor(stations * 0.28))) {
+        refinedLines.push(baseLine);
+        continue;
+      }
+
+      // Total Least Squares (eigenvector kovariansi 2x2 berbobot) pada himpunan inlier
+      let sw = 0, mx = 0, my = 0;
+      for (let m = 0; m < bestInliers.length; m++) {
+        const p = bestInliers[m];
+        sw += p.w;
+        mx += p.x * p.w;
+        my += p.y * p.w;
+      }
+      mx /= sw;
+      my /= sw;
+
+      let sxx = 0, syy = 0, sxy = 0;
+      for (let m = 0; m < bestInliers.length; m++) {
+        const p = bestInliers[m];
+        const dx = p.x - mx;
+        const dy = p.y - my;
+        sxx += p.w * dx * dx;
+        syy += p.w * dy * dy;
+        sxy += p.w * dx * dy;
+      }
+      const theta = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+      const fitA = -Math.sin(theta);
+      const fitB = Math.cos(theta);
+      const fitC = -(fitA * mx + fitB * my);
+
+      // Pastikan garis hasil penyempurnaan tidak melenceng jauh dari garis poligon awal
+      const cosDiff = Math.abs(fitA * baseLine.a + fitB * baseLine.b);
+      const midX = (p1.x + p2.x) * 0.5;
+      const midY = (p1.y + p2.y) * 0.5;
+      const midShift = Math.abs(fitA * midX + fitB * midY + fitC);
+
+      if (cosDiff >= Math.cos((8.5 * Math.PI) / 180) && midShift <= 5.2) {
+        refinedLines.push({ a: fitA, b: fitB, c: fitC });
+      } else {
+        refinedLines.push(baseLine);
+      }
+    }
+
+    const r30 = intersectTwoLines(refinedLines[3], refinedLines[0]);
+    const r01 = intersectTwoLines(refinedLines[0], refinedLines[1]);
+    const r12 = intersectTwoLines(refinedLines[1], refinedLines[2]);
+    const r23 = intersectTwoLines(refinedLines[2], refinedLines[3]);
+    if (!r30 || !r01 || !r12 || !r23) return quad;
+
+    const refined = [r30, r01, r12, r23];
+    const maxCornerDrift = Math.max(w, h) * 0.16;
+    for (let i = 0; i < 4; i++) {
+      if (Math.hypot(refined[i].x - quad[i].x, refined[i].y - quad[i].y) > maxCornerDrift) {
+        return quad;
+      }
+    }
+    const ordered = orderQuadClockwise(refined);
+    return evaluateQuadGeometry(ordered, w, h) ? ordered : quad;
+  };
+
+  // Skor Bukti Terpadu (Sobel Edge Support + Kontras Dalam-vs-Luar + Konsistensi Warna Margin + Geometri)
+  const scoreCandidateQuadUnified = (quad, ctxData) => {
+    const {
+      w, h, smR, smG, smB, smL, gx, gy, mag,
+      bgGradNoise, bgColorNoise,
+    } = ctxData;
+
+    const geom = evaluateQuadGeometry(quad, w, h);
+    if (!geom) return -1;
+
+    const borderEps = 2.4;
+    const stepIO = clampNum(Math.round(Math.min(w, h) * 0.02), 2.5, 6.0);
+    const refGrad = Math.max(15, bgGradNoise * 2.8);
+    const edgeFloor = Math.max(7.5, bgGradNoise * 1.45);
+    const refContrast = Math.max(16, bgColorNoise * 2.3);
+
+    let internalSides = 0;
+    let internalPerim = 0;
+    const totalPerim = geom.lens[0] + geom.lens[1] + geom.lens[2] + geom.lens[3];
+
+    let sumEdgeScore = 0;
+    let sumContrastScore = 0;
+    let minSideEvidence = 1.0;
+
+    const insideColors = [];
+    const outsideColors = [];
+
+    for (let s = 0; s < 4; s++) {
+      const p1 = quad[s];
+      const p2 = quad[(s + 1) % 4];
+      const len = geom.lens[s];
+
+      const onBorder =
+        (p1.x <= borderEps && p2.x <= borderEps) ||
+        (p1.x >= w - 1 - borderEps && p2.x >= w - 1 - borderEps) ||
+        (p1.y <= borderEps && p2.y <= borderEps) ||
+        (p1.y >= h - 1 - borderEps && p2.y >= h - 1 - borderEps);
+
+      if (onBorder) continue;
+      internalSides++;
+      internalPerim += len;
+
+      const tx = (p2.x - p1.x) / len;
+      const ty = (p2.y - p1.y) / len;
+      const nx = ty;  // normal mengarah keluar dari poligon searah jarum jam
+      const ny = -tx;
+
+      const samples = Math.min(44, Math.max(14, Math.round(len * 0.55)));
+      let edgeHits = 0;
+      let edgeMagAcc = 0;
+      let contrastAcc = 0;
+      let validStations = 0;
+
+      for (let k = 0; k < samples; k++) {
+        const t = 0.08 + (0.84 * k) / Math.max(1, samples - 1);
+        const px = p1.x + (p2.x - p1.x) * t;
+        const py = p1.y + (p2.y - p1.y) * t;
+        if (px < 1 || px >= w - 2 || py < 1 || py >= h - 2) continue;
+        validStations++;
+
+        // Peak gradien Sobel terarah dalam ±1.2px tegak lurus sisi
+        let bestAligned = 0;
+        for (let d = -1; d <= 1; d++) {
+          const sx = clampNum(Math.round(px + nx * d), 1, w - 2);
+          const sy = clampNum(Math.round(py + ny * d), 1, h - 2);
+          const idx = sy * w + sx;
+          const m = mag[idx];
+          if (m <= 0.5) continue;
+          const align = Math.abs(gx[idx] * nx + gy[idx] * ny) / (m + 1e-4);
+          const val = m * (0.32 + 0.68 * align);
+          if (val > bestAligned) bestAligned = val;
+        }
+
+        if (bestAligned >= edgeFloor) edgeHits++;
+        edgeMagAcc += Math.min(1.25, bestAligned / refGrad);
+
+        // Perbedaan warna & luminansi tepat di DALAM tepi vs tepat di LUAR tepi
+        const inX = clampNum(Math.round(px - nx * stepIO), 0, w - 1);
+        const inY = clampNum(Math.round(py - ny * stepIO), 0, h - 1);
+        const outX = clampNum(Math.round(px + nx * stepIO), 0, w - 1);
+        const outY = clampNum(Math.round(py + ny * stepIO), 0, h - 1);
+        const iIn = inY * w + inX;
+        const iOut = outY * w + outX;
+
+        const dr = smR[iIn] - smR[iOut];
+        const dg = smG[iIn] - smG[iOut];
+        const db = smB[iIn] - smB[iOut];
+        const dl = smL[iIn] - smL[iOut];
+        const distIO = Math.sqrt(dr * dr + dg * dg + db * db + 0.65 * dl * dl);
+        contrastAcc += Math.min(1.25, distIO / refContrast);
+
+        if ((k & 1) === 0) {
+          insideColors.push({ r: smR[iIn], g: smG[iIn], b: smB[iIn] });
+          outsideColors.push({ r: smR[iOut], g: smG[iOut], b: smB[iOut] });
+        }
+      }
+
+      if (validStations < 5) return -1;
+      const cov = edgeHits / validStations;
+      const str = Math.min(1, edgeMagAcc / validStations);
+      const sideEdge = cov * 0.58 + str * 0.42;
+      const sideContrast = Math.min(1, contrastAcc / validStations);
+      const sideEv = Math.max(sideEdge, sideContrast * 0.88);
+
+      if (sideEv < minSideEvidence) minSideEvidence = sideEv;
+      sumEdgeScore += sideEdge;
+      sumContrastScore += sideContrast;
+    }
+
+    // Minimal 2 sisi internal (dan >= 50% keliling) harus berada di dalam gambar agar bingkai foto penuh tidak menang palsu
+    if (internalSides < 2 || internalPerim < totalPerim * 0.48) return -1;
+    if (minSideEvidence < 0.14) return -1;
+
+    const meanEdge = sumEdgeScore / internalSides;
+    const meanContrast = sumContrastScore / internalSides;
+
+    // Konsistensi warna kertas di sisi dalam ke-4 margin dibandingkan latar luar
+    let marginCoherence = 0.5;
+    if (insideColors.length >= 6) {
+      const rs = insideColors.map((c) => c.r).sort((a, b) => a - b);
+      const gs = insideColors.map((c) => c.g).sort((a, b) => a - b);
+      const bs = insideColors.map((c) => c.b).sort((a, b) => a - b);
+      const mid = rs.length >> 1;
+      const mr = rs[mid], mg = gs[mid], mb = bs[mid];
+
+      let inErr = 0;
+      let outErr = 0;
+      for (let i = 0; i < insideColors.length; i++) {
+        const ci = insideColors[i];
+        const co = outsideColors[i];
+        inErr += Math.hypot(ci.r - mr, ci.g - mg, ci.b - mb);
+        outErr += Math.hypot(co.r - mr, co.g - mg, co.b - mb);
+      }
+      inErr /= insideColors.length;
+      outErr /= outsideColors.length;
+      marginCoherence = clampNum((outErr - inErr * 0.85) / Math.max(14, outErr + 6), 0, 1);
+    }
+
+    // Bonus lembut untuk ukuran dokumen wajar (tanpa mendiskriminasi KTP 5% atau struk sempit 7%)
+    const areaBonus =
+      geom.areaFrac >= 0.045
+        ? Math.min(1, 0.72 + Math.pow(geom.areaFrac, 0.35) * 0.34)
+        : 0.52 + (geom.areaFrac / 0.045) * 0.2;
+
+    const weakestSideGate = clampNum((minSideEvidence - 0.10) / 0.32, 0.35, 1.0);
+
+    return (
+      (meanEdge * 0.42 +
+        meanContrast * 0.28 +
+        marginCoherence * 0.12 +
+        geom.rectScore * 0.11 +
+        areaBonus * 0.07) *
+      weakestSideGate
+    );
+  };
+
+  /**
+   * Fungsi inti deteksi 4 sudut dokumen/nota/kartu dari piksel RGBA (w x h)
+   * dan memetakannya kembali ke dimensi sumber penuh (sw x sh).
+   */
+  const detectDocumentFromRgba = (rgba, w, h, sw = w, sh = h) => {
+    const fallbackInset = 0.075;
+    const defaultQuad = [
+      { x: sw * fallbackInset, y: sh * fallbackInset },
+      { x: sw * (1 - fallbackInset), y: sh * fallbackInset },
+      { x: sw * (1 - fallbackInset), y: sh * (1 - fallbackInset) },
+      { x: sw * fallbackInset, y: sh * (1 - fallbackInset) },
+    ];
+
+    const total = w * h;
+    if (w < 24 || h < 24 || rgba.length < total * 4) {
+      return { corners: defaultQuad, confidence: 0, detected: false, strategy: "fallback" };
+    }
+
+    // 1. Prekomputasi kanal RGB, Luminansi, Gaussian smoothing, Saturasi, & Gradien Sobel Warna+Luminansi
+    const rawR = new Float32Array(total);
+    const rawG = new Float32Array(total);
+    const rawB = new Float32Array(total);
+    const rawL = new Float32Array(total);
+
+    for (let i = 0, p = 0; i < total; i++, p += 4) {
+      const r = rgba[p];
+      const g = rgba[p + 1];
+      const b = rgba[p + 2];
+      rawR[i] = r;
+      rawG[i] = g;
+      rawB[i] = b;
+      rawL[i] = 0.299 * r + 0.587 * g + 0.114 * b;
+    }
+
+    // Blur 3-tap cepat [1, 2, 1]/4 pada RGB & 5-tap [1, 4, 6, 4, 1]/16 pada Luminansi
+    const blur3 = (src) => {
+      const tmp = new Float32Array(total);
+      const dst = new Float32Array(total);
+      for (let y = 0; y < h; y++) {
+        const off = y * w;
+        tmp[off] = (src[off] * 3 + src[off + 1]) * 0.25;
+        for (let x = 1; x < w - 1; x++) {
+          tmp[off + x] = (src[off + x - 1] + src[off + x] * 2 + src[off + x + 1]) * 0.25;
+        }
+        tmp[off + w - 1] = (src[off + w - 2] + src[off + w - 1] * 3) * 0.25;
+      }
+      for (let x = 0; x < w; x++) {
+        dst[x] = (tmp[x] * 3 + tmp[w + x]) * 0.25;
+        for (let y = 1; y < h - 1; y++) {
+          dst[y * w + x] = (tmp[(y - 1) * w + x] + tmp[y * w + x] * 2 + tmp[(y + 1) * w + x]) * 0.25;
+        }
+        dst[(h - 1) * w + x] = (tmp[(h - 2) * w + x] + tmp[(h - 1) * w + x] * 3) * 0.25;
+      }
+      return dst;
+    };
+
+    const smR = blur3(rawR);
+    const smG = blur3(rawG);
+    const smB = blur3(rawB);
+    const smL = blur3(blur3(rawL)); // ekuivalen kernel Gaussian 5x5 halus
+
+    const sat = new Float32Array(total);
+    let minL = 255, maxL = 0;
+    for (let i = 0; i < total; i++) {
+      const r = smR[i], g = smG[i], b = smB[i];
+      const mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+      const mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+      sat[i] = mx > 10 ? ((mx - mn) * 255) / mx : 0;
+      const l = smL[i];
+      if (l < minL) minL = l;
+      if (l > maxL) maxL = l;
+    }
+
+    // Sobel Gradient gabungan Luminansi + Kromatik (menangkap tepi kertas putih maupun nota berwarna iso-luminan)
+    const gx = new Float32Array(total);
+    const gy = new Float32Array(total);
+    const mag = new Float32Array(total);
+
+    for (let y = 1; y < h - 1; y++) {
+      const r0 = (y - 1) * w;
+      const r1 = y * w;
+      const r2 = (y + 1) * w;
+      for (let x = 1; x < w - 1; x++) {
+        const i = r1 + x;
+        const sobelXY = (ch) => {
+          const sx =
+            (ch[r0 + x + 1] + 2 * ch[r1 + x + 1] + ch[r2 + x + 1] -
+              (ch[r0 + x - 1] + 2 * ch[r1 + x - 1] + ch[r2 + x - 1])) * 0.25;
+          const sy =
+            (ch[r2 + x - 1] + 2 * ch[r2 + x] + ch[r2 + x + 1] -
+              (ch[r0 + x - 1] + 2 * ch[r0 + x] + ch[r0 + x + 1])) * 0.25;
+          return [sx, sy];
+        };
+
+        const [lx, ly] = sobelXY(smL);
+        let bestDx = lx;
+        let bestDy = ly;
+        let bestSq = lx * lx + ly * ly;
+
+        const [rx, ry] = sobelXY(smR);
+        const sqR = (rx * rx + ry * ry) * 0.62;
+        if (sqR > bestSq) { bestSq = sqR; bestDx = rx * 0.787; bestDy = ry * 0.787; }
+
+        const [gxC, gyC] = sobelXY(smG);
+        const sqG = (gxC * gxC + gyC * gyC) * 0.62;
+        if (sqG > bestSq) { bestSq = sqG; bestDx = gxC * 0.787; bestDy = gyC * 0.787; }
+
+        const [bx, by] = sobelXY(smB);
+        const sqB = (bx * bx + by * by) * 0.62;
+        if (sqB > bestSq) { bestSq = sqB; bestDx = bx * 0.787; bestDy = by * 0.787; }
+
+        gx[i] = bestDx;
+        gy[i] = bestDy;
+        mag[i] = Math.sqrt(bestSq);
+      }
+    }
+
+    // 2. Analisis 16 Segmen Tepi Bingkai & Klasterisasi Latar Belakang (membuang tepi tempat kertas/nota/tangan keluar bingkai)
+    const bThick = Math.max(3, Math.round(Math.min(w, h) * 0.045));
+    const segs = Array.from({ length: 16 }, () => ({
+      r: 0, g: 0, b: 0, l: 0, sat: 0, count: 0, pixels: [],
+    }));
+
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        let segId = -1;
+        if (y < bThick) segId = Math.min(3, Math.floor((x / w) * 4));
+        else if (y >= h - bThick) segId = 8 + Math.min(3, Math.floor((x / w) * 4));
+        else if (x < bThick) segId = 12 + Math.min(3, Math.floor((y / h) * 4));
+        else if (x >= w - bThick) segId = 4 + Math.min(3, Math.floor((y / h) * 4));
+
+        if (segId >= 0) {
+          const idx = y * w + x;
+          const sg = segs[segId];
+          sg.r += smR[idx];
+          sg.g += smG[idx];
+          sg.b += smB[idx];
+          sg.l += smL[idx];
+          sg.sat += sat[idx];
+          sg.count++;
+          if ((sg.count & 1) === 1) sg.pixels.push(idx);
+        }
+      }
+    }
+
+    segs.forEach((sg) => {
+      const c = Math.max(1, sg.count);
+      sg.r /= c; sg.g /= c; sg.b /= c; sg.l /= c; sg.sat /= c;
+    });
+
+    // Jarak konsensus tiap segmen ke tetangga terdekat ke-6 dari 16 segmen tepi
+    const d6 = new Float32Array(16);
+    for (let i = 0; i < 16; i++) {
+      const dists = [];
+      for (let j = 0; j < 16; j++) {
+        if (i === j) continue;
+        dists.push(
+          Math.hypot(
+            segs[i].r - segs[j].r,
+            segs[i].g - segs[j].g,
+            segs[i].b - segs[j].b,
+            (segs[i].l - segs[j].l) * 0.5
+          )
+        );
+      }
+      dists.sort((a, b) => a - b);
+      d6[i] = dists[5];
+    }
+    const sortedD6 = Array.from(d6).sort((a, b) => a - b);
+    const medD6 = sortedD6[7];
+    const segLums = segs.map((s) => s.l).sort((a, b) => a - b);
+    const segSats = segs.map((s) => s.sat).sort((a, b) => a - b);
+    const medBorderL = segLums[7];
+    const medBorderSat = segSats[7];
+
+    const bgSegFlags = new Uint8Array(16);
+    let keptSegs = 0;
+    for (let i = 0; i < 16; i++) {
+      const looksLikePaperEdge =
+        segs[i].l > medBorderL + 24 && segs[i].sat < 36 && medBorderL < 205;
+      if (d6[i] <= Math.max(24, medD6 * 1.75) && !looksLikePaperEdge) {
+        bgSegFlags[i] = 1;
+        keptSegs++;
+      }
+    }
+    if (keptSegs < 8) {
+      const order = Array.from({ length: 16 }, (_, i) => i).sort((a, b) => d6[a] - d6[b]);
+      for (let k = 0; k < 10; k++) bgSegFlags[order[k]] = 1;
+    }
+
+    const bgSampleIndices = [];
+    for (let i = 0; i < 16; i++) {
+      if (!bgSegFlags[i]) continue;
+      const pArr = segs[i].pixels;
+      const step = Math.max(1, Math.floor(pArr.length / 20));
+      for (let k = 0; k < pArr.length; k += step) bgSampleIndices.push(pArr[k]);
+    }
+
+    // K-Means cepat (K = 3, farthest-first initialization) pada piksel latar tepi
+    const kClusters = 3;
+    const centroids = [];
+    if (bgSampleIndices.length > 0) {
+      const firstIdx = bgSampleIndices[0];
+      centroids.push({ r: smR[firstIdx], g: smG[firstIdx], b: smB[firstIdx], l: smL[firstIdx] });
+      while (centroids.length < kClusters) {
+        let bestIdx = bgSampleIndices[0];
+        let bestMinD = -1;
+        for (let i = 0; i < bgSampleIndices.length; i++) {
+          const idx = bgSampleIndices[i];
+          let minD = Infinity;
+          for (let c = 0; c < centroids.length; c++) {
+            const d =
+              (smR[idx] - centroids[c].r) ** 2 +
+              (smG[idx] - centroids[c].g) ** 2 +
+              (smB[idx] - centroids[c].b) ** 2;
+            if (d < minD) minD = d;
+          }
+          if (minD > bestMinD) {
+            bestMinD = minD;
+            bestIdx = idx;
+          }
+        }
+        if (bestMinD < 36) break; // latar sudah homogen, tidak perlu klaster ekstra
+        centroids.push({ r: smR[bestIdx], g: smG[bestIdx], b: smB[bestIdx], l: smL[bestIdx] });
+      }
+
+      for (let iter = 0; iter < 5; iter++) {
+        const acc = centroids.map(() => ({ r: 0, g: 0, b: 0, l: 0, n: 0 }));
+        for (let i = 0; i < bgSampleIndices.length; i++) {
+          const idx = bgSampleIndices[i];
+          let bestC = 0;
+          let bestD = Infinity;
+          for (let c = 0; c < centroids.length; c++) {
+            const d =
+              (smR[idx] - centroids[c].r) ** 2 +
+              (smG[idx] - centroids[c].g) ** 2 +
+              (smB[idx] - centroids[c].b) ** 2;
+            if (d < bestD) { bestD = d; bestC = c; }
+          }
+          acc[bestC].r += smR[idx];
+          acc[bestC].g += smG[idx];
+          acc[bestC].b += smB[idx];
+          acc[bestC].l += smL[idx];
+          acc[bestC].n++;
+        }
+        for (let c = 0; c < centroids.length; c++) {
+          if (acc[c].n > 0) {
+            centroids[c].r = acc[c].r / acc[c].n;
+            centroids[c].g = acc[c].g / acc[c].n;
+            centroids[c].b = acc[c].b / acc[c].n;
+            centroids[c].l = acc[c].l / acc[c].n;
+          }
+        }
+      }
+    } else {
+      centroids.push({ r: medBorderL, g: medBorderL, b: medBorderL, l: medBorderL });
+    }
+
+    // Hitung jarak tiap piksel ke klaster latar terdekat
+    const bgDist = new Float32Array(total);
+    let maxBgDist = 1;
+    for (let i = 0; i < total; i++) {
+      let minD = Infinity;
+      const r = smR[i], g = smG[i], b = smB[i], l = smL[i];
+      for (let c = 0; c < centroids.length; c++) {
+        const ct = centroids[c];
+        const dr = r - ct.r;
+        const dg = g - ct.g;
+        const db = b - ct.b;
+        const dl = l - ct.l;
+        const d = dr * dr + dg * dg + db * db + 0.55 * dl * dl;
+        if (d < minD) minD = d;
+      }
+      const dist = Math.sqrt(minD);
+      bgDist[i] = dist;
+      if (dist > maxBgDist) maxBgDist = dist;
+    }
+
+    // Ukur tingkat noise alami warna & gradien pada piksel latar belakang
+    const bgBorderDists = new Float32Array(Math.max(1, bgSampleIndices.length));
+    const bgBorderGrads = new Float32Array(Math.max(1, bgSampleIndices.length));
+    for (let i = 0; i < bgSampleIndices.length; i++) {
+      const idx = bgSampleIndices[i];
+      bgBorderDists[i] = bgDist[idx];
+      bgBorderGrads[i] = mag[idx];
+    }
+    const bgColorNoise = Math.max(4.5, percentileFloat(bgBorderDists, 0.90));
+    const bgGradNoise = Math.max(3.2, percentileFloat(bgBorderGrads, 0.90));
+
+    // Jika seluruh gambar benar-benar datar/kosong tanpa objek apa pun, langsung fallback
+    const p95Mag = percentileFloat(mag, 0.95);
+    if (maxBgDist < 12 && p95Mag < 9 && maxL - minL < 16) {
+      return { corners: defaultQuad, confidence: 0, detected: false, strategy: "blank" };
+    }
+
+    // 3. Bangun Kumpulan Masker Biner Komplementer
+    const closeRad = Math.max(2, Math.round(Math.min(w, h) * 0.011));
+    const openRad = Math.max(1, Math.round(Math.min(w, h) * 0.005));
+    const maskEntries = [];
+
+    // Strategi A1: Multi-Cluster Background Subtraction + Otsu (Kertas, Nota Kuning/Pink/Biru, KTP, Amplop)
+    const otsuBg = computeOtsu(bgDist, 0, maxBgDist);
+    const threshBgOtsu = Math.max(16, otsuBg, bgColorNoise * 1.35);
+    if (maxBgDist >= threshBgOtsu) {
+      const m = new Uint8Array(total);
+      for (let i = 0; i < total; i++) if (bgDist[i] >= threshBgOtsu) m[i] = 1;
+      maskEntries.push({ name: "bg_otsu", mask: m, allowColorPrune: true, morph: true });
+    }
+
+    // Strategi A2: High-Saliency Background Noise Floor Threshold (unggul untuk KTP 5% & struk kecil 6% di meja luas)
+    const threshBgSalient = Math.max(18, bgColorNoise * 2.05);
+    if (maxBgDist >= threshBgSalient && Math.abs(threshBgSalient - threshBgOtsu) > 4) {
+      const m = new Uint8Array(total);
+      for (let i = 0; i < total; i++) if (bgDist[i] >= threshBgSalient) m[i] = 1;
+      maskEntries.push({ name: "bg_salient", mask: m, allowColorPrune: true, morph: true });
+    }
+
+    // Strategi B: Paper / Thermal Receipt Whiteness & Low-Saturation Cue (Kertas Putih & Struk Belanja)
+    const whiteScore = new Float32Array(total);
+    let maxWhite = 0;
+    for (let i = 0; i < total; i++) {
+      const ws =
+        (smL[i] - medBorderL) +
+        0.72 * Math.max(0, medBorderSat - sat[i]) -
+        0.42 * Math.max(0, sat[i] - 36);
+      whiteScore[i] = ws > 0 ? ws : 0;
+      if (ws > maxWhite) maxWhite = ws;
+    }
+    if (maxWhite > 16) {
+      const otsuW = Math.max(15, computeOtsu(whiteScore, 0, maxWhite));
+      const mW1 = new Uint8Array(total);
+      for (let i = 0; i < total; i++) {
+        if (whiteScore[i] >= otsuW && sat[i] < 95 && smL[i] > 95) mW1[i] = 1;
+      }
+      maskEntries.push({ name: "paper_white_otsu", mask: mW1, allowColorPrune: false, morph: true });
+
+      const p78L = percentileFloat(smL, 0.78);
+      const brightCut = Math.max(medBorderL + 18, p78L);
+      const satCut = Math.min(72, Math.max(38, medBorderSat + 12));
+      const mW2 = new Uint8Array(total);
+      for (let i = 0; i < total; i++) {
+        if (smL[i] >= brightCut && sat[i] <= satCut) mW2[i] = 1;
+      }
+      maskEntries.push({ name: "paper_white_crisp", mask: mW2, allowColorPrune: false, morph: true });
+    }
+
+    // Strategi C: Kontras Iluminasi Lokal Adaptif (Dokumen Berbayang Kuat) & Polaritas Gelap-di-Atas-Terang
+    const stride = w + 1;
+    const integ = new Float64Array(stride * (h + 1));
+    for (let y = 1; y <= h; y++) {
+      let rSum = 0;
+      const sOff = (y - 1) * w;
+      const cOff = y * stride;
+      const pOff = (y - 1) * stride;
+      for (let x = 1; x <= w; x++) {
+        rSum += smL[sOff + x - 1];
+        integ[cOff + x] = integ[pOff + x] + rSum;
+      }
+    }
+    const locRad = Math.max(18, Math.round(Math.min(w, h) * 0.22));
+    const localDiff = new Float32Array(total);
+    let maxLoc = 0;
+    for (let y = 0; y < h; y++) {
+      const y0 = Math.max(0, y - locRad);
+      const y1 = Math.min(h, y + locRad + 1);
+      for (let x = 0; x < w; x++) {
+        const x0 = Math.max(0, x - locRad);
+        const x1 = Math.min(w, x + locRad + 1);
+        const meanLoc =
+          (integ[y1 * stride + x1] - integ[y0 * stride + x1] - integ[y1 * stride + x0] + integ[y0 * stride + x0]) /
+          ((x1 - x0) * (y1 - y0));
+        const d = smL[y * w + x] - meanLoc - 0.25 * Math.max(0, sat[y * w + x] - 45);
+        localDiff[y * w + x] = d > 0 ? d : 0;
+        if (d > maxLoc) maxLoc = d;
+      }
+    }
+    if (maxLoc > 14) {
+      const tLoc = Math.max(13, computeOtsu(localDiff, 0, maxLoc));
+      const mLoc = new Uint8Array(total);
+      for (let i = 0; i < total; i++) if (localDiff[i] >= tLoc) mLoc[i] = 1;
+      maskEntries.push({ name: "local_illum", mask: mLoc, allowColorPrune: false, morph: true });
+    }
+
+    if (medBorderL > 145) {
+      const darkScore = new Float32Array(total);
+      let maxDark = 0;
+      for (let i = 0; i < total; i++) {
+        const ds = medBorderL - smL[i];
+        darkScore[i] = ds > 0 ? ds : 0;
+        if (ds > maxDark) maxDark = ds;
+      }
+      if (maxDark > 24) {
+        const tDark = Math.max(22, computeOtsu(darkScore, 0, maxDark));
+        const mDark = new Uint8Array(total);
+        for (let i = 0; i < total; i++) if (darkScore[i] >= tDark) mDark[i] = 1;
+        maskEntries.push({ name: "dark_on_bright", mask: mDark, allowColorPrune: true, morph: true });
+      }
+    }
+
+    // Strategi D: Edge-Enclosed Region Mask (Kertas Putih di Atas Meja Putih Tulang / Abu Terang Kontras Rendah!)
+    const buildEdgeEnclosedMask = (edgeThresh) => {
+      const eBin = new Uint8Array(total);
+      for (let i = 0; i < total; i++) if (mag[i] >= edgeThresh) eBin[i] = 1;
+
+      // Jembatani celah kecil sepanjang tepi kertas (dilasi r=2 lalu erosi r=1 -> net dilasi 1px)
+      const barrier = erodeBox(dilateBox(eBin, w, h, 2), w, h, 1);
+
+      // Flood-fill bagian luar dimulai dari piksel tepi bingkai yang termasuk segmen latar belakang
+      const ext = new Uint8Array(total);
+      const q = new Int32Array(total);
+      let head = 0;
+      let tail = 0;
+
+      const trySeedBorder = (x, y, segId) => {
+        const idx = y * w + x;
+        if (barrier[idx] || ext[idx]) return;
+        if (bgSegFlags[segId] || bgDist[idx] <= Math.max(20, bgColorNoise * 1.8)) {
+          ext[idx] = 1;
+          q[tail++] = idx;
+        }
+      };
+
+      for (let x = 0; x < w; x++) {
+        trySeedBorder(x, 0, Math.min(3, Math.floor((x / w) * 4)));
+        trySeedBorder(x, h - 1, 8 + Math.min(3, Math.floor((x / w) * 4)));
+      }
+      for (let y = 1; y < h - 1; y++) {
+        trySeedBorder(0, y, 12 + Math.min(3, Math.floor((y / h) * 4)));
+        trySeedBorder(w - 1, y, 4 + Math.min(3, Math.floor((y / h) * 4)));
+      }
+
+      while (head < tail) {
+        const idx = q[head++];
+        const x = idx % w;
+        const y = (idx / w) | 0;
+        if (x > 0 && !barrier[idx - 1] && !ext[idx - 1]) { ext[idx - 1] = 1; q[tail++] = idx - 1; }
+        if (x < w - 1 && !barrier[idx + 1] && !ext[idx + 1]) { ext[idx + 1] = 1; q[tail++] = idx + 1; }
+        if (y > 0 && !barrier[idx - w] && !ext[idx - w]) { ext[idx - w] = 1; q[tail++] = idx - w; }
+        if (y < h - 1 && !barrier[idx + w] && !ext[idx + w]) { ext[idx + w] = 1; q[tail++] = idx + w; }
+      }
+
+      const enclosed = new Uint8Array(total);
+      for (let i = 0; i < total; i++) enclosed[i] = ext[i] ? 0 : 1;
+      // Kompensasi erosi r=1 agar batas poligon kembali tepat ke punggung gradien Sobel + buka r=1
+      return morphOpen(erodeBox(enclosed, w, h, 1), w, h, 1);
+    };
+
+    const lowEdgeT = clampNum(Math.max(bgGradNoise * 2.05, 9.0), 9.0, 26.0);
+    const highEdgeT = Math.max(lowEdgeT + 5, percentileFloat(mag, 0.86));
+    maskEntries.push({
+      name: "edge_enclosed_low",
+      mask: buildEdgeEnclosedMask(lowEdgeT),
+      allowColorPrune: false,
+      morph: false,
+    });
+    maskEntries.push({
+      name: "edge_enclosed_high",
+      mask: buildEdgeEnclosedMask(highEdgeT),
+      allowColorPrune: false,
+      morph: false,
+    });
+
+    // 4. Ekstraksi Komponen, Pemangkasan Jempol/Tangan di Sudut Nota, Fitting Poligon & Skor Terpadu
+    const ctxData = {
+      w, h, smR, smG, smB, smL, gx, gy, mag,
+      bgGradNoise, bgColorNoise,
+    };
+    const refineGradFloor = Math.max(8.0, bgGradNoise * 1.6);
+
+    let bestQuadWork = null;
+    let bestScore = -1;
+    let bestStrategy = "fallback";
+
+    const evaluateComponentQuads = (comp, strategyName) => {
+      const fittedList = fitQuadToComponent(comp, w, h);
+      for (let i = 0; i < fittedList.length; i++) {
+        const rawQ = fittedList[i].quad;
+        const refinedQ = refineQuadWithSobel(rawQ, gx, gy, mag, w, h, refineGradFloor);
+
+        // Evaluasi baik poligon hasil Sobel-RANSAC maupun poligon hull murni, ambil bukti terkuat
+        const sRef = scoreCandidateQuadUnified(refinedQ, ctxData);
+        if (sRef > bestScore) {
+          bestScore = sRef;
+          bestQuadWork = refinedQ;
+          bestStrategy = strategyName;
+        }
+        if (refinedQ !== rawQ) {
+          const sRaw = scoreCandidateQuadUnified(rawQ, ctxData);
+          if (sRaw > bestScore) {
+            bestScore = sRaw;
+            bestQuadWork = rawQ;
+            bestStrategy = strategyName;
+          }
+        }
+      }
+    };
+
+    for (let mIdx = 0; mIdx < maskEntries.length; mIdx++) {
+      const entry = maskEntries[mIdx];
+      let cleanMask = entry.mask;
+      if (entry.morph) {
+        cleanMask = morphClose(cleanMask, w, h, closeRad);
+        cleanMask = fillInteriorHoles(cleanMask, w, h);
+        cleanMask = morphOpen(cleanMask, w, h, openRad);
+      }
+
+      const comps = extractTopComponents(cleanMask, w, h);
+      for (let cIdx = 0; cIdx < comps.length; cIdx++) {
+        const comp = comps[cIdx];
+        evaluateComponentQuads(comp, entry.name);
+
+        // Pemangkasan Tonjolan Jempol / Jari Berbeda Warna pada Sudut Nota / Kertas:
+        // Bila jari/jempol memegang sudut nota berwarna atau putih, warna kulit berbeda jauh dari warna dasar nota.
+        if (entry.allowColorPrune && comp.area >= total * 0.035) {
+          const step = Math.max(1, Math.floor(comp.pixels.length / 220));
+          const rs = [], gs = [], bs = [];
+          for (let k = 0; k < comp.pixels.length; k += step) {
+            const p = comp.pixels[k];
+            rs.push(smR[p]);
+            gs.push(smG[p]);
+            bs.push(smB[p]);
+          }
+          rs.sort((a, b) => a - b);
+          gs.sort((a, b) => a - b);
+          bs.sort((a, b) => a - b);
+          const mid = rs.length >> 1;
+          const medR = rs[mid], medG = gs[mid], medB = bs[mid];
+
+          const dists = [];
+          for (let k = 0; k < comp.pixels.length; k += step) {
+            const p = comp.pixels[k];
+            dists.push(Math.hypot(smR[p] - medR, smG[p] - medG, smB[p] - medB));
+          }
+          dists.sort((a, b) => a - b);
+          const p65Color = dists[Math.floor(dists.length * 0.65)] || 12;
+          const colorTol = Math.max(34, p65Color * 2.35);
+
+          const pruned = new Uint8Array(total);
+          let keptCount = 0;
+          for (let k = 0; k < comp.pixels.length; k++) {
+            const p = comp.pixels[k];
+            if (Math.hypot(smR[p] - medR, smG[p] - medG, smB[p] - medB) <= colorTol) {
+              pruned[p] = 1;
+              keptCount++;
+            }
+          }
+
+          const removedFrac = 1 - keptCount / comp.area;
+          if (removedFrac >= 0.015 && removedFrac <= 0.45) {
+            let pClean = morphClose(pruned, w, h, Math.max(2, closeRad));
+            pClean = fillInteriorHoles(pClean, w, h); // isi kembali teks/tabel di dalam nota!
+            pClean = morphOpen(pClean, w, h, 1);
+            const pComps = extractTopComponents(pClean, w, h);
+            if (pComps.length > 0) {
+              evaluateComponentQuads(pComps[0], `${entry.name}_dehand`);
+            }
+          }
+        }
+      }
+    }
+
+    if (!bestQuadWork || bestScore < 0.24) {
+      return {
+        corners: defaultQuad,
+        confidence: Math.max(0, bestScore),
+        detected: false,
+        strategy: "fallback",
+      };
+    }
+
+    // 5. Petakan koordinat sub-piksel kerja (w x h) kembali ke kanvas sumber penuh (sw x sh) tanpa bias setengah piksel
+    const scaleX = sw / w;
+    const scaleY = sh / h;
+    const snapBorderEps = 1.1;
+
+    const finalCorners = bestQuadWork.map((pt) => {
+      let sx = (pt.x + 0.5) * scaleX;
+      let sy = (pt.y + 0.5) * scaleY;
+      if (pt.x <= snapBorderEps) sx = 0;
+      else if (pt.x >= w - 1 - snapBorderEps) sx = sw;
+      if (pt.y <= snapBorderEps) sy = 0;
+      else if (pt.y >= h - 1 - snapBorderEps) sy = sh;
+      return {
+        x: clampNum(sx, 0, sw),
+        y: clampNum(sy, 0, sh),
+      };
+    });
+
+    const confidence = clampNum(bestScore, 0, 1);
+    return {
+      corners: finalCorners,
+      confidence,
+      detected: confidence >= 0.27,
+      strategy: bestStrategy,
+    };
+  };
+
+  return {
+    detectDocumentFromRgba,
+    orderQuadClockwise,
+  };
+})();
+
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = PindaiKacaCV;
+}
+
+if (typeof document !== "undefined") {
 document.addEventListener("DOMContentLoaded", () => {
   const root = document.documentElement;
   const STORAGE_KEY = "hf-tampilan";
@@ -402,184 +2077,39 @@ document.addEventListener("DOMContentLoaded", () => {
   const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
 
   // =========================================================================
-  // 4. ALGORITMA DETEKSI TEPI DOKUMEN OTOMATIS
+  // 4. ALGORITMA DETEKSI TEPI DOKUMEN, NOTA, STRUK & KARTU MULTI-STRATEGI
   // =========================================================================
+  let reusableDetectCanvas = null;
+
   /**
-   * Mendeteksi 4 titik sudut lembaran kertas di atas latar belakang
-   * menggunakan kombinasi kecerahan lokal, gradien Sobel, dan proyeksi ekstrem
-   * kuadran sudut (TL, TR, BR, BL) yang tahan terhadap bayangan meja.
+   * Mendeteksi 4 titik sudut dokumen (kertas A4, struk/nota sempit, nota warna,
+   * KTP, hingga kertas putih di atas meja terang) menggunakan mesin CV multi-strategi.
    */
-  const detectDocumentCorners = (canvas) => {
+  const detectDocumentCorners = (canvas, opts = {}) => {
     const sw = canvas.width;
     const sh = canvas.height;
-    const maxSample = 300;
-    const scale = Math.min(1, maxSample / Math.max(sw, sh));
+    const maxSample = opts.maxSample || 380;
+    const scale = Math.min(1, maxSample / Math.max(1, Math.max(sw, sh)));
     const w = Math.max(40, Math.round(sw * scale));
     const h = Math.max(40, Math.round(sh * scale));
 
-    const tmp = document.createElement("canvas");
-    tmp.width = w;
-    tmp.height = h;
-    const ctx = tmp.getContext("2d", { willReadFrequently: true });
+    if (!reusableDetectCanvas) {
+      reusableDetectCanvas = document.createElement("canvas");
+    }
+    reusableDetectCanvas.width = w;
+    reusableDetectCanvas.height = h;
+    const ctx = reusableDetectCanvas.getContext("2d", { willReadFrequently: true });
     ctx.drawImage(canvas, 0, 0, w, h);
-    const data = ctx.getImageData(0, 0, w, h).data;
+    const rgba = ctx.getImageData(0, 0, w, h).data;
 
-    // 1. Hitung luminansi & rata-rata rona tepi bingkai luar (latar meja)
-    const lum = new Float32Array(w * h);
-    let borderR = 0;
-    let borderG = 0;
-    let borderB = 0;
-    let borderCount = 0;
-    const margin = Math.max(2, Math.round(Math.min(w, h) * 0.04));
+    const result = PindaiKacaCV.detectDocumentFromRgba(rgba, w, h, sw, sh);
+    if (opts.withMeta) return result;
 
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const idx = (y * w + x) * 4;
-        const r = data[idx];
-        const g = data[idx + 1];
-        const b = data[idx + 2];
-        lum[y * w + x] = 0.299 * r + 0.587 * g + 0.114 * b;
-
-        if (x < margin || x >= w - margin || y < margin || y >= h - margin) {
-          borderR += r;
-          borderG += g;
-          borderB += b;
-          borderCount++;
-        }
-      }
-    }
-
-    borderR /= Math.max(1, borderCount);
-    borderG /= Math.max(1, borderCount);
-    borderB /= Math.max(1, borderCount);
-    const borderLum = 0.299 * borderR + 0.587 * borderG + 0.114 * borderB;
-
-    // 2. Bangun masker piksel kertas berdasarkan perbedaan warna/kecerahan terhadap tepi luar
-    const diffArr = new Float32Array(w * h);
-    let sumDiff = 0;
-    let maxDiff = 1;
-
-    for (let i = 0, p = 0; i < w * h; i++, p += 4) {
-      const dr = data[p] - borderR;
-      const dg = data[p + 1] - borderG;
-      const db = data[p + 2] - borderB;
-      const colorDist = Math.sqrt(dr * dr + dg * dg + db * db);
-      const brightBoost = Math.max(0, lum[i] - borderLum) * 1.15;
-      const score = colorDist * 0.65 + brightBoost;
-      diffArr[i] = score;
-      sumDiff += score;
-      if (score > maxDiff) maxDiff = score;
-    }
-
-    const meanDiff = sumDiff / (w * h);
-    const threshold = clamp(meanDiff * 1.18, 22, maxDiff * 0.55);
-
-    // Erosi/dilasi ringan 3x3 agar noise titik kecil pada meja tidak terbaca sebagai sudut kertas
-    const mask = new Uint8Array(w * h);
-    for (let y = 1; y < h - 1; y++) {
-      for (let x = 1; x < w - 1; x++) {
-        let count = 0;
-        for (let dy = -1; dy <= 1; dy++) {
-          for (let dx = -1; dx <= 1; dx++) {
-            if (diffArr[(y + dy) * w + (x + dx)] >= threshold) count++;
-          }
-        }
-        if (count >= 6) mask[y * w + x] = 1;
-      }
-    }
-
-    // 3. Ambil komponen terhubung terbesar di sekitar pusat atau cari titik ekstrem poligon
-    let fgCount = 0;
-    for (let i = 0; i < mask.length; i++) fgCount += mask[i];
-
-    const areaRatio = fgCount / (w * h);
-    const fallbackInset = 0.075;
-    const defaultQuad = [
-      { x: sw * fallbackInset, y: sh * fallbackInset },
-      { x: sw * (1 - fallbackInset), y: sh * fallbackInset },
-      { x: sw * (1 - fallbackInset), y: sh * (1 - fallbackInset) },
-      { x: sw * fallbackInset, y: sh * (1 - fallbackInset) },
-    ];
-
-    // Bila foto hampir seragam seluruhnya (misal scan dokumen yang sudah penuh sebidang), pakai bingkai aman
-    if (areaRatio < 0.08 || areaRatio > 0.93) {
-      return defaultQuad;
-    }
-
-    // Cari piksel batas (boundary pixels) dari masker kertas
-    const boundary = [];
-    let cx = 0;
-    let cy = 0;
-    for (let y = 2; y < h - 2; y++) {
-      for (let x = 2; x < w - 2; x++) {
-        const i = y * w + x;
-        if (!mask[i]) continue;
-        if (!mask[i - 1] || !mask[i + 1] || !mask[i - w] || !mask[i + w]) {
-          boundary.push({ x, y });
-          cx += x;
-          cy += y;
-        }
-      }
-    }
-
-    if (boundary.length < 24) return defaultQuad;
-    cx /= boundary.length;
-    cy /= boundary.length;
-
-    // Cari 4 sudut ekstrem menggunakan proyeksi diagonal terhadap titik pusat massa dokumen
-    let tl = null;
-    let tr = null;
-    let br = null;
-    let bl = null;
-    let maxTL = -Infinity;
-    let maxTR = -Infinity;
-    let maxBR = -Infinity;
-    let maxBL = -Infinity;
-
-    // Normalisasi rasio aspek agar sudut tidak bias pada dokumen vertikal/horizontal
-    const normX = 1 / w;
-    const normY = 1 / h;
-
-    for (let i = 0; i < boundary.length; i++) {
-      const pt = boundary[i];
-      const dx = (pt.x - cx) * normX;
-      const dy = (pt.y - cy) * normY;
-
-      const sTL = -dx - dy;
-      const sTR = dx - dy;
-      const sBR = dx + dy;
-      const sBL = -dx + dy;
-
-      if (sTL > maxTL) { maxTL = sTL; tl = pt; }
-      if (sTR > maxTR) { maxTR = sTR; tr = pt; }
-      if (sBR > maxBR) { maxBR = sBR; br = pt; }
-      if (sBL > maxBL) { maxBL = sBL; bl = pt; }
-    }
-
-    if (!tl || !tr || !br || !bl) return defaultQuad;
-
-    const quad = [
-      { x: clamp(tl.x / scale, 0, sw), y: clamp(tl.y / scale, 0, sh) },
-      { x: clamp(tr.x / scale, 0, sw), y: clamp(tr.y / scale, 0, sh) },
-      { x: clamp(br.x / scale, 0, sw), y: clamp(br.y / scale, 0, sh) },
-      { x: clamp(bl.x / scale, 0, sw), y: clamp(bl.y / scale, 0, sh) },
-    ];
-
-    // Validasi luas poligon hasil deteksi (Shoelace formula) agar tidak kolaps
-    const polyArea =
-      0.5 *
-      Math.abs(
-        quad[0].x * quad[1].y - quad[1].x * quad[0].y +
-        quad[1].x * quad[2].y - quad[2].x * quad[1].y +
-        quad[2].x * quad[3].y - quad[3].x * quad[2].y +
-        quad[3].x * quad[0].y - quad[0].x * quad[3].y
-      );
-
-    if (polyArea < sw * sh * 0.1) {
-      return defaultQuad;
-    }
-
-    return quad;
+    const corners = result.corners;
+    corners.confidence = result.confidence;
+    corners.detected = result.detected;
+    corners.strategy = result.strategy;
+    return corners;
   };
 
   // =========================================================================
@@ -1527,9 +3057,23 @@ document.addEventListener("DOMContentLoaded", () => {
     return c;
   };
 
-  const addImageSourceAsPage = (imgSource, name = "Dokumen", autoOpenCrop = false) => {
+  const addImageSourceAsPage = (
+    imgSource,
+    name = "Dokumen",
+    autoOpenCrop = false,
+    hintNormalizedCorners = null
+  ) => {
     const srcCanvas = createNormalizedSourceCanvas(imgSource);
-    const corners = detectDocumentCorners(srcCanvas);
+    const fullDet = detectDocumentCorners(srcCanvas, { maxSample: 380, withMeta: true });
+    let corners = fullDet.corners;
+
+    // Bila hasil pratinjau live kamera baru saja mengunci sudut dengan baik namun frame rana sedikit goyang, gunakan hint kamera
+    if (!fullDet.detected && Array.isArray(hintNormalizedCorners) && hintNormalizedCorners.length === 4) {
+      corners = hintNormalizedCorners.map((pt) => ({
+        x: clamp(pt.nx * srcCanvas.width, 0, srcCanvas.width),
+        y: clamp(pt.ny * srcCanvas.height, 0, srcCanvas.height),
+      }));
+    }
 
     const page = {
       id: `pg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -1551,6 +3095,7 @@ document.addEventListener("DOMContentLoaded", () => {
     state.activeIndex = state.pages.length - 1;
     syncInspectorFromPage();
     setStageMode(autoOpenCrop ? "crop" : "scan", !autoOpenCrop);
+    return fullDet.detected || Boolean(hintNormalizedCorners);
   };
 
   const loadFilesIntoScanner = async (fileList) => {
@@ -1842,18 +3387,150 @@ document.addEventListener("DOMContentLoaded", () => {
   };
 
   // =========================================================================
-  // 13. KAMERA LANGSUNG (WEBRTC GETUSERMEDIA)
+  // 13. KAMERA LANGSUNG + DETEKSI KERTAS / NOTA REAL-TIME (LIVE SVG OVERLAY)
   // =========================================================================
   const cameraModal = document.getElementById("cameraModal");
+  const cameraViewport = document.getElementById("cameraViewport");
   const cameraVideo = document.getElementById("cameraVideo");
+  const cameraLiveSvg = document.getElementById("cameraLiveSvg");
+  const cameraLivePoly = document.getElementById("cameraLivePoly");
+  const camCornerDots = [
+    document.getElementById("camCorner0"),
+    document.getElementById("camCorner1"),
+    document.getElementById("camCorner2"),
+    document.getElementById("camCorner3"),
+  ];
+  const cameraGuide = document.getElementById("cameraGuide");
+  const cameraDetectBadge = document.getElementById("cameraDetectBadge");
+  const cameraDetectText = document.getElementById("cameraDetectText");
   const closeCameraBtn = document.getElementById("closeCameraBtn");
   const switchCameraBtn = document.getElementById("switchCameraBtn");
   const capturePhotoBtn = document.getElementById("capturePhotoBtn");
 
   let activeStream = null;
   let facingMode = "environment";
+  let camDetectTimer = 0;
+  let camLiveCanvas = null;
+  let liveSmoothedQuad = null; // [{x, y}, ...] dalam ruang videoWidth x videoHeight
+  let liveMissStreak = 0;
+  let liveHasLock = false;
+
+  const resetLiveCameraOverlay = () => {
+    liveSmoothedQuad = null;
+    liveMissStreak = 0;
+    liveHasLock = false;
+    cameraLiveSvg?.classList.remove("is-detected");
+    cameraGuide?.classList.remove("is-detected");
+    cameraDetectBadge?.classList.remove("is-detected");
+    if (cameraDetectText) {
+      cameraDetectText.textContent = "Arahkan kamera ke kertas atau nota";
+    }
+    if (cameraLivePoly) cameraLivePoly.setAttribute("points", "");
+    camCornerDots.forEach((dot) => {
+      dot?.setAttribute("cx", "-20");
+      dot?.setAttribute("cy", "-20");
+    });
+  };
+
+  const renderLiveQuadSvg = (quad, vw, vh) => {
+    if (!cameraLiveSvg || !cameraLivePoly) return;
+    cameraLiveSvg.setAttribute("viewBox", `0 0 ${vw} ${vh}`);
+    const ptsStr = quad.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+    cameraLivePoly.setAttribute("points", ptsStr);
+    const dotRad = Math.max(4.5, Math.min(vw, vh) * 0.011);
+    camCornerDots.forEach((dot, idx) => {
+      if (!dot) return;
+      dot.setAttribute("cx", quad[idx].x.toFixed(1));
+      dot.setAttribute("cy", quad[idx].y.toFixed(1));
+      dot.setAttribute("r", dotRad.toFixed(1));
+    });
+  };
+
+  const runLiveCameraDetectionStep = () => {
+    if (!cameraModal?.classList.contains("open") || !cameraVideo) return;
+    const vw = cameraVideo.videoWidth;
+    const vh = cameraVideo.videoHeight;
+    if (!vw || !vh || cameraVideo.readyState < 2) return;
+
+    const maxSample = 240;
+    const scale = Math.min(1, maxSample / Math.max(vw, vh));
+    const sw = Math.max(40, Math.round(vw * scale));
+    const sh = Math.max(40, Math.round(vh * scale));
+
+    if (!camLiveCanvas) camLiveCanvas = document.createElement("canvas");
+    if (camLiveCanvas.width !== sw || camLiveCanvas.height !== sh) {
+      camLiveCanvas.width = sw;
+      camLiveCanvas.height = sh;
+    }
+
+    const ctx = camLiveCanvas.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(cameraVideo, 0, 0, sw, sh);
+    const rgba = ctx.getImageData(0, 0, sw, sh).data;
+    const res = PindaiKacaCV.detectDocumentFromRgba(rgba, sw, sh, vw, vh);
+
+    if (res.detected && res.confidence >= 0.29) {
+      liveMissStreak = 0;
+      liveHasLock = true;
+      if (!liveSmoothedQuad) {
+        liveSmoothedQuad = res.corners.map((p) => ({ x: p.x, y: p.y }));
+      } else {
+        const alpha = 0.44;
+        for (let i = 0; i < 4; i++) {
+          liveSmoothedQuad[i].x += (res.corners[i].x - liveSmoothedQuad[i].x) * alpha;
+          liveSmoothedQuad[i].y += (res.corners[i].y - liveSmoothedQuad[i].y) * alpha;
+        }
+      }
+
+      renderLiveQuadSvg(liveSmoothedQuad, vw, vh);
+      cameraLiveSvg?.classList.add("is-detected");
+      cameraGuide?.classList.add("is-detected");
+      cameraDetectBadge?.classList.add("is-detected");
+      if (cameraDetectText) {
+        cameraDetectText.textContent = "Kertas / Nota Terdeteksi ✓";
+      }
+    } else {
+      liveMissStreak++;
+      if (liveMissStreak >= 3) {
+        liveHasLock = false;
+        liveSmoothedQuad = null;
+        cameraLiveSvg?.classList.remove("is-detected");
+        cameraGuide?.classList.remove("is-detected");
+        cameraDetectBadge?.classList.remove("is-detected");
+        if (cameraDetectText) {
+          cameraDetectText.textContent = "Arahkan kamera ke kertas atau nota";
+        }
+      }
+    }
+  };
+
+  const stopLiveDetectionLoop = () => {
+    if (camDetectTimer) {
+      clearInterval(camDetectTimer);
+      camDetectTimer = 0;
+    }
+    resetLiveCameraOverlay();
+  };
+
+  const startLiveDetectionLoop = () => {
+    stopLiveDetectionLoop();
+    camDetectTimer = window.setInterval(runLiveCameraDetectionStep, 180);
+  };
+
+  const syncCameraViewportAspect = () => {
+    if (!cameraVideo || !cameraViewport) return;
+    const vw = cameraVideo.videoWidth;
+    const vh = cameraVideo.videoHeight;
+    if (vw > 0 && vh > 0) {
+      cameraViewport.style.setProperty("--cam-aspect", `${vw} / ${vh}`);
+      cameraLiveSvg?.setAttribute("viewBox", `0 0 ${vw} ${vh}`);
+    }
+  };
+
+  cameraVideo?.addEventListener("loadedmetadata", syncCameraViewportAspect);
+  cameraVideo?.addEventListener("resize", syncCameraViewportAspect);
 
   const stopCameraStream = () => {
+    stopLiveDetectionLoop();
     if (activeStream) {
       activeStream.getTracks().forEach((t) => t.stop());
       activeStream = null;
@@ -1876,10 +3553,26 @@ document.addEventListener("DOMContentLoaded", () => {
         },
         audio: false,
       });
+
+      // Aktifkan continuous autofocus pada kamera belakang ponsel bila didukung perangkat
+      const [videoTrack] = activeStream.getVideoTracks();
+      if (videoTrack?.getCapabilities) {
+        try {
+          const caps = videoTrack.getCapabilities();
+          if (Array.isArray(caps.focusMode) && caps.focusMode.includes("continuous")) {
+            videoTrack.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(() => {});
+          }
+        } catch {
+          // Abaikan bila browser tidak mengekspos kapabilitas fokus lanjutan
+        }
+      }
+
       if (cameraVideo) {
         cameraVideo.srcObject = activeStream;
         await cameraVideo.play().catch(() => {});
+        syncCameraViewportAspect();
       }
+      startLiveDetectionLoop();
       return true;
     } catch {
       showToast("Izin kamera ditolak atau kamera tidak ditemukan");
@@ -1893,6 +3586,7 @@ document.addEventListener("DOMContentLoaded", () => {
     cameraModal.classList.add("open");
     cameraModal.setAttribute("aria-hidden", "false");
     document.body.style.overflow = "hidden";
+    window.setTimeout(runLiveCameraDetectionStep, 120);
   };
 
   const closeCameraModal = () => {
@@ -1916,9 +3610,25 @@ document.addEventListener("DOMContentLoaded", () => {
 
   capturePhotoBtn?.addEventListener("click", () => {
     if (!cameraVideo || !cameraVideo.videoWidth) return;
-    addImageSourceAsPage(cameraVideo, `Kamera-${state.pages.length + 1}`, true);
+    const vw = cameraVideo.videoWidth;
+    const vh = cameraVideo.videoHeight;
+    const hintNorm =
+      liveHasLock && liveSmoothedQuad
+        ? liveSmoothedQuad.map((p) => ({ nx: p.x / vw, ny: p.y / vh }))
+        : null;
+
+    const detected = addImageSourceAsPage(
+      cameraVideo,
+      `Kamera-${state.pages.length + 1}`,
+      true,
+      hintNorm
+    );
     closeCameraModal();
-    showToast("Foto diambil — sesuaikan 4 titik sudut lalu klik Terapkan");
+    showToast(
+      detected
+        ? "Kertas / nota otomatis terdeteksi — cek 4 sudut lalu klik Terapkan"
+        : "Foto diambil — sesuaikan 4 titik sudut lalu klik Terapkan"
+    );
   });
 
   // =========================================================================
@@ -2534,3 +4244,4 @@ document.addEventListener("DOMContentLoaded", () => {
   // Inisialisasi tampilan workspace awal
   updateWorkspaceUi();
 });
+}
